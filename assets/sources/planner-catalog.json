@@ -1,0 +1,24 @@
+{
+  "equipment": {
+    "source": "2026-11-18 项目公开版配装目录归档，plannerCatalog 内嵌资源",
+    "file": "dist/archive/2026-11-20-before-reorganization/public/MHWs Local Tools.exe",
+    "resourceSha256": "0757D495C9AEE7F63F4A188F4B67DCCA4AADBAA9837A3CC1D3AE8C76B1EB7252",
+    "fields": "技能、孔位、装备名称、基础防御、套装点数、技能上限与发动阈值。防具孔位采用生产状态。",
+    "coverage": "709 件可分部位选择的防具，14 类武器。巨戟龙的攻击、会心、属性激化共享同一组技能和孔位，因此每类合并为一个配装选项。整套绑定的豪鬼防具未收录。"
+  },
+  "armorTranscendence": {
+    "rule": "使用图鉴中的稀有度、生产防御与生产孔位计算。稀有度5、6、7、8极限强化后分别可升至Lv28、Lv22、Lv16、Lv14。装备从Lv1开始，每升一级增加2防御。稀有度5的前三个孔位、稀有度6的前两个孔位分别提升一级，空位由0升至1，已有三级孔不再提高，也不转移提升次数。稀有度7和8不改变孔位。",
+    "references": [
+      "https://monsterhunterwiki.org/wiki/Module:MHWilds/data/Armor.json",
+      "https://vortexgaming.io/en/postdetail/623134"
+    ]
+  },
+  "gogma": {
+    "rule": "一把巨戟龙武器可携带一个系列和一个组合词条，各计一件。词条池包括 21 个系列和 14 个组合。四个祭典系列及祭典巡礼、荣光盛赞、拳之极者不在该池。",
+    "references": [
+      "https://prtimes.jp/main/html/rd/p/000005494.000013450.html",
+      "https://wildsbuilds.com/wiki/skills/",
+      "https://oyururi.info/mhwilds-artia-skill-kakuritsu/"
+    ]
+  }
+}

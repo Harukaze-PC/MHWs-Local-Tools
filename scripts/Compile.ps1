@@ -31,7 +31,9 @@ $resources = [ordered]@{
     'data\recommendations.json' = 'recommendations'
     'data\skill-prices.json' = 'skillPrices'
     'data\skill-categories.json' = 'skillCategories'
+    'data\skill-effects.json' = 'skillEffects'
     'data\decoration-dict.json' = 'decorations'
+    'data\planner-catalog.json' = 'plannerCatalog'
     'images\weapon-thumbnails.png' = 'weaponThumbnails'
 }
 $resourceOptions = foreach ($resource in $resources.GetEnumerator()) {

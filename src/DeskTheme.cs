@@ -31,6 +31,20 @@ internal static class DeskTheme
     internal static readonly Font Stat = new Font("Microsoft YaHei UI", 22f, FontStyle.Bold);
     internal static readonly Color SelectionText = Tone(0x2D5845, SystemColors.HighlightText);
 
+    internal static void StyleOption(CheckBox option)
+    {
+        option.AutoSize = true;
+        option.Padding = new Padding(7, 4, 7, 4);
+        option.UseVisualStyleBackColor = false;
+        Action update = () => {
+            option.BackColor = option.Checked && option.Enabled ? Tint : Canvas;
+            option.ForeColor = option.Enabled ? Forest : Muted;
+        };
+        update();
+        option.CheckedChanged += (s, e) => update();
+        option.EnabledChanged += (s, e) => update();
+    }
+
     internal static void StyleButton(Button button, bool primary = false)
     {
         button.FlatStyle = FlatStyle.Flat;

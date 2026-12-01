@@ -16,6 +16,7 @@ internal sealed class SkillSummary : Panel
     static readonly Font categoryFont = new Font(DeskTheme.Body, FontStyle.Bold);
     readonly List<Section> sections = new List<Section>();
     readonly ContextMenuStrip copyMenu = new ContextMenuStrip();
+    readonly ToolTip effects = new ToolTip { InitialDelay = 450, ReshowDelay = 100, AutoPopDelay = 20000 };
     Label empty;
     int layoutWidth;
 
@@ -63,6 +64,7 @@ internal sealed class SkillSummary : Panel
         try {
             sections.Clear();
             empty = null;
+            effects.RemoveAll();
             while (Controls.Count != 0) Controls[Controls.Count - 1].Dispose();
             Text = summary;
             for (int i = 0; i < categories.Length; i++) {
@@ -72,6 +74,8 @@ internal sealed class SkillSummary : Panel
                     var label = MakeLabel(skill, DeskTheme.Body, DeskTheme.Ink);
                     label.BackColor = DeskTheme.Canvas;
                     label.Padding = new Padding(Math.Max(5, Font.Height / 3), 0, Math.Max(5, Font.Height / 3), 0);
+                    label.AccessibleDescription = SkillEffects.Describe(skill, 0);
+                    effects.SetToolTip(label, label.AccessibleDescription);
                     return label;
                 }).ToArray();
                 var count = MakeLabel(labels.Length + " 项", DeskTheme.Caption, DeskTheme.Muted);
@@ -169,7 +173,7 @@ internal sealed class SkillSummary : Panel
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) copyMenu.Dispose();
+        if (disposing) { effects.Dispose(); copyMenu.Dispose(); }
         base.Dispose(disposing);
     }
 }

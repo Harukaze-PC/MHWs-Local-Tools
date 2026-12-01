@@ -26,7 +26,7 @@ internal static class ReadOnlyAudit
             var app = Assembly.LoadFile(Path.GetFullPath(args[0]));
             foreach (string name in new[] {
                 "PrivateCharmFavorites", "CityHash64", "FavoriteBatchAudit",
-                "LoadoutSolver", "PlannerInventory", "PlannerCatalog", "GogForgeGuide"
+                "LoadoutSolver", "PlannerInventory", "GogForgeGuide"
             })
                 CheckAbsent(app.GetType(name) == null, name);
 
@@ -37,12 +37,12 @@ internal static class ReadOnlyAudit
 
             var resources = app.GetManifestResourceNames();
             foreach (string name in new[] {
-                "plannerCatalog", "weaponPlaybooks", "encounterPlaybooks",
+                "weaponPlaybooks", "encounterPlaybooks",
                 "forgePlaybooks", "plannerThumbnails", "plannerThumbnailIndex"
             })
                 CheckAbsent(Array.IndexOf(resources, name) < 0, name);
 
-            Console.WriteLine("PASS: application excludes save-writing features and the retired loadout implementation");
+            Console.WriteLine("PASS: application excludes save-writing features and retired planner components");
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }

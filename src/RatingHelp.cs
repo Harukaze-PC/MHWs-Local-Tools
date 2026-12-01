@@ -136,6 +136,7 @@ internal sealed class RatingHelp : AppForm
         grid.Columns["price"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
         grid.Columns["price"].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
         grid.Columns["jewel"].DefaultCellStyle.ForeColor = DeskTheme.Muted;
+        SkillEffectTips.BindGrid(grid);
         var count = new Label { Name = "priceCount", AutoSize = true, Font = DeskTheme.Caption,
             ForeColor = DeskTheme.Muted, Margin = new Padding(0, 6, 0, 0) };
         Action populate = () => {
@@ -146,8 +147,9 @@ internal sealed class RatingHelp : AppForm
                 string group = SkillCatalog.Category(skill);
                 if (category.SelectedIndex > 0 && group != (string)category.SelectedItem) continue;
                 if (skill.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
-                grid.Rows.Add(skill, group, SkillCatalog.Kind(skill), Ratings.PriceLabel(skill),
+                int row = grid.Rows.Add(skill, group, SkillCatalog.Kind(skill), Ratings.PriceLabel(skill),
                     Ratings.PointsPerLevel(skill) > 0 ? Ratings.Evidence(skill) : "仅供查阅");
+                grid.Rows[row].Cells["skill"].ToolTipText = SkillEffects.Describe(skill, 0);
             }
             count.Text = "显示 " + grid.Rows.Count + " / " + SkillCatalog.AllSkills.Length + " 项技能";
         };

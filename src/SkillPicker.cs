@@ -113,6 +113,7 @@ internal sealed class SkillPicker : AppForm
         add.Click += (s,e) => MoveSkills(false, available.SelectedItems.Cast<string>());
         remove.Click += (s,e) => MoveSkills(true, selected.SelectedItems.Cast<string>());
         WireDoubleClick(available, false); WireDoubleClick(selected, true);
+        SkillEffectTips.BindText(changes);
         RefreshLists();
     }
 
@@ -194,6 +195,7 @@ internal sealed class SkillPicker : AppForm
         var list = new ListBox { Name = name, AccessibleName = description, Dock = DockStyle.Fill,
             BackColor = DeskTheme.Surface, ForeColor = DeskTheme.Ink, BorderStyle = BorderStyle.None,
             SelectionMode = SelectionMode.MultiExtended, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
+        SkillEffectTips.BindList(list, i => (string)list.Items[i], i => 0);
         list.FontChanged += (s,e) => list.ItemHeight = list.Font.Height + Math.Max(9, list.Font.Height / 2);
         list.ItemHeight = list.Font.Height + Math.Max(9, list.Font.Height / 2);
         list.DrawItem += (s,e) => {

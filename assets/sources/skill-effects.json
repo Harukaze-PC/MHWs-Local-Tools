@@ -1,0 +1,14 @@
+{
+  "source": "Monster Hunter Wilds Database 游戏数据提取工程",
+  "file": "https://github.com/LartTyler/mhdb-wilds-data/blob/c50a1eb892f4a1ad9bb35c147801658804be2cc2/output/merged/Skill.json",
+  "gitBlob": "0cf5227142e1417c8c4bcfe112af4af46d90dc89",
+  "locale": "zh-Hans",
+  "fields": "普通技能的说明和各等级效果来自 descriptions、ranks.descriptions。系列和组合的触发件数、发动技能名称及其效果来自 set_pieces_required、ranks.names、ranks.descriptions。移除游戏文本的固定宽度折行，保留效果条件和数值。",
+  "counts": {
+    "skills": 137,
+    "series": 25,
+    "groups": 17,
+    "ranks": 442
+  },
+  "attribution": "中文技能名称与游戏内说明的权利归 CAPCOM 及相应权利人。"
+}

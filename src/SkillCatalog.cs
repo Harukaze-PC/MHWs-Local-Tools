@@ -22,6 +22,7 @@ internal static class SkillCatalog
     internal static readonly string[] AllSkills = CharmFiles.Serializer()
         .Deserialize<Dictionary<string, string>>(CharmFiles.Resource("skills")).Values
         .Union(Skills).OrderBy(name => name, StringComparer.CurrentCulture).ToArray();
+    internal static readonly string[] BrowseOrder = Groups.SelectMany(group => group.names).Union(AllSkills).ToArray();
     internal static readonly string[] Categories = Groups.Select(group => group.category)
         .Concat(AllSkills.Where(name => !ByName.ContainsKey(name)).Select(name => "待分类"))
         .Distinct().ToArray();

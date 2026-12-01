@@ -8,6 +8,23 @@ Windows 桌面程序，使用 .NET Framework 4.x。打开「MHWs Local Tools.exe
 
 本工具以只读方式访问游戏存档。清单可以另存为独立的 Excel 文件。
 
+## 配装器（试用）
+
+主窗口的「配装器」页有两个独立入口。
+
+- **按技能搜索配装**。选择武器和目标技能后搜索，可以指定必需技能、希望追加的技能和套装件数。点「锁定装备」可以指定头、胸、腕、腰、腿中的任意几件防具，也可以指定一枚角色持有的护石。已有搜索结果时，也能直接锁定其中的部位。其余装备和所有珠子由程序搭配。锁定后如果找不到满足目标的方案，程序保留锁定，并显示本轮找到的方案和技能缺口。
+- **自定义手动配装**。从空装备栏开始，自选武器、五件防具、护石和每个孔的装饰珠。窗口随操作更新技能等级、套装件数和触发效果，可复制整套配装明细。
+
+读取角色后，搜索只使用该角色的护石和装饰珠。已镶嵌的珠子可拆下重配。武器和防具从内置图鉴选择，配装结果可能包含尚未制作的防具。未读取角色时，仍可以用图鉴武器、防具和空护石试配。选中巨戟龙武器后，可在武器下方直接选择「系列词条」和「组合词条」。每项都可留空，选中后立即给对应套装计 1 件。在同一配装窗口切回这把武器时，会恢复刚才的选择。
+
+两个模式都可以开关「使用极限强化防具」。默认开启，按上位防具极限强化并升满后的防御和孔位计算；关闭后按生产状态计算。手动配装开启此选项后还可以逐件选择是否强化，用于混穿。游戏中 HR 100 开放极限强化，稀有度 5、6 的防具还会改善装饰珠孔位。整套绑定的豪鬼防具暂未收录。
+
+一次搜索最多列出 30 套候选配装。点选方案，可以查看每件装备和装珠位置、目标技能还差几级，以及整套配装的技能和套装效果。搜索会在有限数量的组合中优先寻找达成方案，技能缺口和追加技能等级以实际找到的配装为准。在同一角色下返回主窗口后，两种模式分别保留自己的进度。切换角色、重新读档或退出程序前，可以复制配装明细。
+
+选目标时，可在「普通技能」「套装技能」「组合技能」三栏之间切换。「普通技能」按用途浏览，例如在「耐力与机动」中比较体术、跑者和耐力急速回复。套装与组合直接列出名称和发动件数。每栏都可以搜名称或效果，点技能和等级查看该档说明，再点「添加 / 更新」加入目标。在技能列表或目标表上悬停或按 F1，可对比完整说明。
+
+「武器特有效果」按所选武器筛选。只选择武器种类时，可以浏览该类武器可能自带的效果；选择具体武器后，只显示这把武器自带的特有效果。切换武器时，不再适用的目标会暂存，切回适用武器时恢复。「可追加技能」也按当前武器筛选，并支持按用途或效果查找。
+
 ## 查看和导出装饰珠
 
 进入「装饰珠工具」可以看到当前角色的图鉴收集率，以及已收集、未持有和图鉴总种数。点击「查看未持有装饰珠」即可查看当前还缺哪些珠子。持有数量包括空闲和已镶嵌的珠子，只有两项都为 0 才算未持有。同一件装备上的镶珠只计一次。
@@ -68,7 +85,7 @@ if ($LASTEXITCODE -ne 0) { throw "测试程序编译失败" }
 $testDir = Join-Path $env:TEMP ("mhws-charm-list-" + [Guid]::NewGuid().ToString("N"))
 $sources = @(Get-ChildItem -LiteralPath .\src -File -Filter '*.cs' | Select-Object -ExpandProperty FullName)
 $sources += (Resolve-Path .\src\Properties\Edition.cs).Path
-foreach ($test in 'CharmListAudit', 'RecommendationScopeAudit', 'SkillPickerAudit') {
+foreach ($test in 'CharmListAudit', 'RecommendationScopeAudit', 'SkillPickerAudit', 'PlannerAudit', 'SkillEffectsAudit') {
     $auditExe = Join-Path $testDir "$test.exe"
     $auditSources = $sources + (Resolve-Path ".\tests\$test.cs").Path
     & .\scripts\Compile.ps1 -SourceFiles $auditSources -AssetsDirectory (Resolve-Path .\assets).Path -OutputPath $auditExe -MainClass $test
@@ -84,5 +101,6 @@ foreach ($test in 'CharmListAudit', 'RecommendationScopeAudit', 'SkillPickerAudi
 - 存档容器和字段编码参考 [RE Save Editor](https://github.com/kvasszn/ree-save-editor/tree/main/src/save)。通过存档所在的 Steam 用户目录确定所属账号。
 - 鉴定护石字段解析参考 [Bulk Sell Equipment](https://github.com/zamcoder/bulk-sell-equipment-mhwilds/blob/main/src/reframework/autorun/BulkSell/game.lua)。
 - 中文名称与等级来自 [Monster Hunter Wilds Database](https://docs.wilds.mhdb.io/)，编号按[游戏枚举](https://github.com/kvasszn/ree-save-editor/blob/main/assets/mhwilds/enumsmhwilds.json)对应。
+- 简体中文技能说明、各等级效果及套装阈值来自游戏文本提取数据，已嵌入程序，可离线查看。[技能说明数据来源](assets/sources/skill-effects.json)
 - 装饰珠的中文名称、孔级和技能来自[装饰珠数据](https://wilds.mhdb.io/zh-Hans/decorations)。按游戏枚举关联存档编号和数据库编号；无法识别的珠子保留数量，并在名称中显示存档编号。
 - Excel 工作簿列出护石的名称、类型、稀有度、固有技能、装饰品孔位、收藏及装备状态。固有技能和装饰品孔位各分三列，未使用的列留空。孔位表示护石自带的孔，不计已镶嵌珠子的技能。遇到「待核对」时，可在程序的「查看护石」中搜索技能或名称，再选中护石查看提示。

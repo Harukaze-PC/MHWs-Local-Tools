@@ -62,6 +62,13 @@ internal sealed class CharmPreview : AppForm
         if (recommended) AddColumn("match", allWeapons ? "适配武器" : "推荐流派", 122);
         AddColumn("state", "状态", 90);
         grid.CellValueNeeded += CellValue;
+        grid.CellToolTipTextNeeded += (s, e) => {
+            if (e.RowIndex < 0 || e.RowIndex >= visibleRows.Length || e.ColumnIndex != grid.Columns["skills"].Index) return;
+            var skills = visibleRows[e.RowIndex].Charm.skills;
+            e.ToolTipText = String.Join(Environment.NewLine + Environment.NewLine,
+                skills.Select(skill => SkillEffects.AtLevel(skill.name, skill.level)).Where(text => !String.IsNullOrEmpty(text)));
+        };
+        SkillEffectTips.BindGrid(grid);
         grid.CurrentCellChanged += (s, e) => UpdateDetails();
         layout.Controls.Add(grid, 0, 1);
 
@@ -74,6 +81,7 @@ internal sealed class CharmPreview : AppForm
         details.Dock = DockStyle.Fill; details.Multiline = true; details.ReadOnly = true;
         details.BorderStyle = BorderStyle.None; details.BackColor = DeskTheme.Surface;
         details.ForeColor = DeskTheme.Ink; details.ScrollBars = ScrollBars.Vertical;
+        SkillEffectTips.BindText(details);
         var detailBody = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty,
             BackColor = DeskTheme.Surface, Padding = new Padding(12, 1, 8, 8) };
         detailBody.Controls.Add(details); layout.Controls.Add(detailBody, 0, 3);
