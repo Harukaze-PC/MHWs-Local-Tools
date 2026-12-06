@@ -220,6 +220,7 @@ internal static class SkillPickerAudit
         {
             desk.ShowInTaskbar = false;
             desk.Show();
+            Find<Button>(desk, "homeNavCharms").PerformClick();
             var mode = Find<ComboBox>(desk, "profiles");
             var summary = Find<Control>(desk, "selectedSkillsPanel");
             mode.SelectedItem = CharmDesk.CustomRating;
@@ -372,6 +373,7 @@ internal static class SkillPickerAudit
         {
             desk.ShowInTaskbar = false;
             desk.Show();
+            Find<Button>(desk, "homeNavCharms").PerformClick();
             var mode = Find<ComboBox>(desk, "profiles");
             var summary = Find<Control>(desk, "selectedSkillsPanel");
             Check(!summary.Visible, "Unscored mode unexpectedly shows a skill summary");

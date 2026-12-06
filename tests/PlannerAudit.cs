@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -396,16 +397,26 @@ internal static class PlannerAudit
     static void CheckDetailContent()
     {
         var plan = Fixture();
+        plan.Locked[1].Skills["体术"] = 1;
         var build = PlannerSearch.Run(plan, () => false).First(r => r.Complete);
         using (var host = new Form { Opacity = 0, ShowInTaskbar = false })
         using (var view = new PlannerDetailsView())
         {
             host.Controls.Add(view);
             host.Show();
-            view.ShowBuild(build, plan);
+            view.ShowBuild(build, plan, 2, 3);
             var pages = Named<TabControl>(view, "detailTabs");
             pages.SelectedIndex = 0;
-            var equipment = GridText(Named<DataGridView>(view, "detailEquipment"));
+            var gear = Named<DataGridView>(view, "detailEquipment");
+            var equipment = GridText(gear);
+            var headContribution = Convert.ToString(gear.Rows[1].Cells[3].Value);
+            Check(headContribution.Contains("体术 Lv2") && plan.Goals.Where(g => g.IsSet)
+                    .All(g => headContribution.Contains(g.Name + " 1 件")),
+                "The head contribution must combine innate and socketed skills and show one piece per set");
+            Check(Named<Label>(view, "detailRequired").Text.Replace(" ", "") == "4/4" &&
+                Named<Label>(view, "detailStats").Text == build.Defense.ToString() &&
+                Named<Label>(view, "detailAchievement").Text.Contains("2 / 3"),
+                "The displayed metrics must describe the currently selected build");
             pages.SelectedIndex = 1;
             var goalRows = Named<DataGridView>(view, "detailGoals");
             var missing = goalRows.Rows.Cast<DataGridViewRow>().Single(r => (string)r.Cells[0].Value == "看破");
@@ -731,6 +742,109 @@ internal static class PlannerAudit
         picker.SelectedItem = picker.Items.Cast<object>().Single(item => item.ToString().Contains(name));
     }
 
+    static void SetCustomSlots(Form window, params int[] levels)
+    {
+        VisitDialog<Form>(Named<Button>(window, "planWeaponConfigure"), dialog => {
+            var slots = Descendants(dialog).OfType<ComboBox>().ToArray();
+            for (int i = 0; i < slots.Length; i++) slots[i].SelectedIndex = i < levels.Length ? levels[i] : 0;
+            dialog.AcceptButton.PerformClick();
+        });
+    }
+
+    static void CheckCustomSockets(Form window, Func<PlanResult> current)
+    {
+        var names = Named<ComboBox>(window, "goalWeapon");
+        var types = Named<ComboBox>(window, "goalWeaponType");
+        var originalType = types.SelectedItem;
+        SetCustomSlots(window, 2, 1);
+        Check(current().Mounted.ContainsKey(0) && current().Mounted[0] == 101,
+            "Adding a custom weapon socket should retain the previous decoration immediately");
+        SetCustomSlots(window, 1, 2);
+        Check(!current().Mounted.ContainsKey(0) && current().Mounted.ContainsKey(1) && current().Mounted[1] == 101,
+            "A moved weapon socket should carry its compatible decoration");
+        SetCustomSlots(window, 1);
+        Check(!current().Mounted.ContainsValue(101), "Removing the last compatible socket must release its decoration");
+        SetCustomSlots(window, 1, 3);
+        names.SelectedIndex = 3;
+        names.SelectedIndex = 1;
+        Check(current().Pieces[0].Slots.Select(s => s.Level).SequenceEqual(new[] { 1, 3 }),
+            "The custom socket layout should survive temporarily choosing a named weapon");
+        types.SelectedIndex = (types.SelectedIndex + 1) % types.Items.Count;
+        names.SelectedIndex = 1;
+        Check(current().Pieces[0].Slots.Count == 0, "Another weapon type inherited the first type's custom sockets");
+        SetCustomSlots(window, 2);
+        types.SelectedItem = originalType;
+        names.SelectedIndex = 1;
+        Check(current().Pieces[0].Slots.Select(s => s.Level).SequenceEqual(new[] { 1, 3 }),
+            "Returning from another weapon type lost the original custom socket layout");
+    }
+
+    static void CheckSocketMigration()
+    {
+        var resized = Piece(0, "测试武器");
+        resized.Slots.Add(new PlanSlot { Level = 3, Weapon = true });
+        resized.Slots.Add(new PlanSlot { Level = 1, Weapon = true });
+        var stock = new[] {
+            new PlanJewel { Id = 1, Level = 1, Weapon = true, Count = 1 },
+            new PlanJewel { Id = 2, Level = 3, Weapon = true, Count = 1 }
+        }.ToDictionary(j => j.Id);
+        var mounts = new Dictionary<int, int> { { 0, 1 }, { 2, 2 }, { 10, 99 } };
+        PlanRules.RefitJewels(resized, mounts, stock);
+        Check(mounts.Count == 3 && mounts[0] == 2 && mounts[1] == 1 && mounts[10] == 99,
+            "Resizing must keep both jewels when the smaller one can move out of the only large socket");
+    }
+
+    static void CheckCustomWeaponEditing()
+    {
+        using (var window = new PlannerForm(null, Decorations()))
+        {
+            window.Opacity = 0; window.ShowInTaskbar = false; window.Show();
+            Named<ComboBox>(window, "goalWeapon").SelectedIndex = 1;
+            SetCustomSlots(window, 2);
+            Named<TextBox>(window, "goalFilter").Text = "攻击";
+            Descendants(window).OfType<ListBox>().Single(l => l.Items.Contains("攻击")).SelectedItem = "攻击";
+            Descendants(window).OfType<Button>().Single(b => b.Text.Contains("添加")).PerformClick();
+            RunWindowSearch(window);
+            CheckCustomSockets(window, () => Field<PlanResult>(window, "current"));
+        }
+        using (var editor = new PlannerEditor(PlanRules.MakeRequest(null, Decorations())))
+        {
+            editor.Opacity = 0; editor.ShowInTaskbar = false; editor.Show();
+            Named<ComboBox>(editor, "goalWeapon").SelectedIndex = 1;
+            SetCustomSlots(editor, 2);
+            SelectChoice(Named<ComboBox>(editor, "plannerSocket0"), "测试复合武器珠");
+            CheckCustomSockets(editor, editor.Current);
+        }
+    }
+
+    static void CheckExtraPriorities()
+    {
+        foreach (bool? required in new bool?[] { false, true, null })
+        {
+            var owned = Decorations();
+            owned.Single(j => j.id == 102).freeCount = 2;
+            var request = PlanRules.MakeRequest(null, owned);
+            if (required.HasValue) request.Goals.Add(Goal("体术", 1, required.Value, false));
+            var pieces = Enumerable.Range(0, 7).Select(PlanRules.Empty).ToArray();
+            pieces[1].Slots.Add(new PlanSlot { Level = 2 });
+            pieces[1].Slots.Add(new PlanSlot { Level = 2 });
+            var initial = PlanRules.Create(pieces, new Dictionary<int, int> { { 10, 102 } }, request.Jewels, request.Goals);
+            using (var extra = new PlannerExtrasForm(request, initial))
+            {
+                extra.Opacity = 0; extra.ShowInTaskbar = false; extra.Show();
+                Descendants(extra).OfType<TextBox>().Single(b => !b.Multiline).Text = "体术";
+                var list = Descendants(extra).OfType<ListBox>().Single();
+                list.SelectedItem = list.Items.Cast<object>().Single(i => i.ToString().StartsWith("体术 ", StringComparison.Ordinal));
+                var apply = Descendants(extra).OfType<Button>().Single(b => b.Text == "添加并采用");
+                Check(apply.Enabled, "A second Constitution jewel should be available for the extra goal");
+                apply.PerformClick();
+                Check(extra.Added != null && extra.Added.Name == "体术" && extra.Added.Level == 2 &&
+                    extra.Added.Required == (required ?? true) && extra.Chosen.Skills["体术"] == 2,
+                    "An extra skill upgrade should preserve an existing goal's priority and default a new goal to required");
+            }
+        }
+    }
+
     static void CheckStandaloneManual()
     {
         var request = Fixture();
@@ -751,6 +865,7 @@ internal static class PlannerAudit
             Check(current.Mounted[10] == 102 && current.Skills["体术"] == 1 &&
                 !Named<ComboBox>(editor, "plannerSocket1").Items.Cast<object>().Any(j => j.ToString().Contains("测试防具珠")),
                 "Manual decorations should use a single available copy and update skill totals");
+            CheckManualResize(editor, parts);
             SelectChoice(equipment, "解锁后可换的头");
             current = editor.Current();
             Check(!current.Mounted.ContainsKey(10) && !current.Skills.ContainsKey("体术") && current.Skills["攻击"] == 3,
@@ -768,6 +883,31 @@ internal static class PlannerAudit
                 PlannerBuildText.Describe(current, request.Jewels).Contains(bow.Name), "Manual skill totals or copy details unavailable");
             editor.Close();
         }
+    }
+
+    static void CheckManualResize(PlannerEditor editor, ListBox parts)
+    {
+        var original = editor.Size;
+        var viewport = (ScrollableControl)parts.Parent.Parent;
+        var lastSocket = Named<ComboBox>(editor, "plannerSocket1");
+        int step = DeskTheme.Pixels(editor, 70);
+        foreach (int n in new[] { 0, 2, 0, 3, 1, 0 }) {
+            editor.Size = editor.MinimumSize + new Size(n * step, n * step);
+            Application.DoEvents();
+            viewport.ScrollControlIntoView(parts);
+            viewport.ScrollControlIntoView(lastSocket);
+            Application.DoEvents();
+            Check(viewport.RectangleToScreen(viewport.ClientRectangle).Contains(lastSocket.Parent.RectangleToScreen(lastSocket.Bounds)),
+                "Resizing the manual loadout left its last decoration socket below the scroll limit");
+            foreach (var action in new[] { "copyManualPlan", "closeManualPlan" }) {
+                var button = Named<Button>(editor, action);
+                Check(editor.RectangleToScreen(editor.ClientRectangle).Contains(button.Parent.RectangleToScreen(button.Bounds)),
+                    "Manual action outside the resized window: " + action);
+            }
+            Check(parts.SelectedIndex == 1 && editor.Current().Mounted[10] == 102, "Resizing changed the edited part or decoration");
+        }
+        editor.Size = original;
+        Application.DoEvents();
     }
 
     static void CheckManualTranscendence()
@@ -856,7 +996,13 @@ internal static class PlannerAudit
             home.ShowInTaskbar = false;
             home.Show();
             var tabs = Descendants(home).OfType<TabControl>().Single(t => t.TabPages.Cast<TabPage>().Any(p => p.Text == "配装器"));
-            tabs.SelectedTab = tabs.TabPages.Cast<TabPage>().Single(p => p.Text == "配装器");
+            Check(tabs.SelectedTab.Text == "配装器", "The field guide should open on its planner entry page");
+            Named<Button>(home, "homeNavDecorations").PerformClick();
+            Check(tabs.SelectedTab.Text == "装饰珠仓库", "Decoration inventory navigation did not select its page");
+            Named<Button>(home, "homeNavCharms").PerformClick();
+            Check(tabs.SelectedTab.Text == "护石仓库", "Charm inventory navigation did not select its page");
+            Named<Button>(home, "homeNavPlanner").PerformClick();
+            Check(tabs.SelectedTab.Text == "配装器", "Planner navigation did not return to its entry page");
             var openAuto = Named<Button>(home, "openPlanner");
             var openManual = Named<Button>(home, "openManualPlanner");
             Check(openAuto.Text == "按技能搜索配装" && openManual.Text == "自定义手动配装",
@@ -866,12 +1012,41 @@ internal static class PlannerAudit
             home.Width = home.MinimumSize.Width;
             CheckEntryCards(tabs.SelectedTab, openAuto, openManual);
             home.Width = originalWidth;
-            var characters = Named<ComboBox>(home, "characters");
             var first = new Inventory { characterSlot = 1, characterName = "审计角色", talismans = Charms(), decorations = Decorations() };
             var second = new Inventory { characterSlot = 2, characterName = "另一角色", talismans = new List<Charm>(), decorations = new List<DecorationRow>() };
-            characters.Items.Add(first);
-            characters.Items.Add(second);
-            characters.SelectedItem = first;
+            var profile = Named<Button>(home, "homeSaveProfile");
+            foreach (string navigation in new[] { "homeNavCharms", "homeNavDecorations", "homeNavPlanner" }) {
+                Named<Button>(home, navigation).PerformClick();
+                Check(!Descendants(home).Any(c => c.Visible && (c.Name == "characters" || c.Name == "saves" ||
+                    c is Button && (c.Text.Contains("读取存档") || c.Text.Contains("选择文件")))),
+                    "Save management should only appear after opening the current character");
+                VisitDialog<Form>(profile, dialog => {
+                    var characters = Named<ComboBox>(dialog, "characters");
+                    var paths = Named<ComboBox>(dialog, "saves");
+                    var browse = Named<Button>(dialog, "browse");
+                    var read = Named<Button>(dialog, "read");
+                    Check(characters.Visible && paths.Visible && browse.Visible && browse.Enabled && read.Visible &&
+                        read.Enabled == (paths.SelectedIndex >= 0),
+                        "Every tool must lead to the same file selector, reload button and character picker");
+                    if (navigation == "homeNavCharms") {
+                        string missing = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"), "data001Slot.bin");
+                        paths.Items.Add(missing);
+                        paths.SelectedItem = missing;
+                        var wait = Stopwatch.StartNew();
+                        while (!browse.Enabled && wait.ElapsedMilliseconds < 5000) {
+                            Application.DoEvents(); Thread.Sleep(10);
+                        }
+                        Check(browse.Enabled && Descendants(dialog).OfType<Label>().Any(l => l.Visible && l.Text.Contains("读取失败")),
+                            "An unavailable save should report the problem in the dialog and allow choosing another file");
+                        paths.Items.Remove(missing);
+                    }
+                    if (navigation == "homeNavPlanner") {
+                        characters.Items.Add(first);
+                        characters.Items.Add(second);
+                        characters.SelectedItem = first;
+                    }
+                });
+            }
             Check(!Descendants(tabs.SelectedTab).OfType<Label>().Any(l => l.Text.Contains(first.DisplayName) ||
                 l.Text.Contains("武器与防具从图鉴") || l.Text.Contains("基础防御")),
                 "The planner home should not repeat the inventory or forged-armor notes below the cards");
@@ -887,6 +1062,9 @@ internal static class PlannerAudit
                     "Automatic mode should use the selected character's inventory and its own equipment");
                 Named<TextBox>(planner, "goalFilter").Text = "体术";
                 Descendants(planner).OfType<Button>().Single(b => b.Text.Contains("添加")).PerformClick();
+                Named<Button>(planner, "backToPlanner").PerformClick();
+                Check(!planner.Visible || planner.DialogResult != DialogResult.None,
+                    "Returning to the planner home should close the automatic search dialog");
             });
             VisitDialog<PlannerEditor>(openManual, editor => {
                 Check(Named<ComboBox>(editor, "goalWeaponType").SelectedItem.ToString() == "弓" &&
@@ -895,7 +1073,7 @@ internal static class PlannerAudit
             VisitDialog<PlannerForm>(openAuto, planner => {
                 Check(Field<PlanRequest>(planner, "plan").Goals.Any(g => g.Name == "体术"), "Manual mode overwrote automatic goals");
             });
-            characters.SelectedItem = second;
+            VisitDialog<Form>(profile, dialog => Named<ComboBox>(dialog, "characters").SelectedItem = second);
             VisitDialog<PlannerEditor>(openManual, editor => {
                 Named<ListBox>(editor, "plannerParts").SelectedIndex = 6;
                 Check(editor.Current().Pieces[6].Key == PlanRules.Empty(6).Key && Named<ComboBox>(editor, "plannerPiece").Items.Count == 1,
@@ -989,6 +1167,8 @@ internal static class PlannerAudit
         }
 
         CheckInlineWeaponRolls();
+        CheckCustomWeaponEditing();
+        CheckExtraPriorities();
         CheckStandaloneManual();
         CheckDetailContent();
         CheckManualTranscendence();
@@ -1003,6 +1183,7 @@ internal static class PlannerAudit
             CheckCatalog();
             Console.WriteLine("Catalog checks passed.");
             CheckSearch();
+            CheckSocketMigration();
             CheckCandidateLimit();
             Console.WriteLine("Planner model and solver checks passed.");
             if (Environment.UserInteractive)

@@ -13,6 +13,7 @@ internal sealed class DropdownPicker : ComboBox
     internal DropdownPicker()
     {
         AutoSize = true;
+        DeskNativeFont.Bind(this);
     }
 
     protected override void WndProc(ref Message message)

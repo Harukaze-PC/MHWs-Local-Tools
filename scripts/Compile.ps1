@@ -25,6 +25,8 @@ if ($MainClass) {
 }
 
 $icon = Join-Path $AssetsDirectory 'images\app.ico'
+$sourceDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
+$manifest = Join-Path $sourceDirectory 'app.manifest'
 $resources = [ordered]@{
     'data\skill-dict.json' = 'skills'
     'data\crafted-dict.json' = 'crafted'
@@ -35,6 +37,7 @@ $resources = [ordered]@{
     'data\decoration-dict.json' = 'decorations'
     'data\planner-catalog.json' = 'plannerCatalog'
     'images\weapon-thumbnails.png' = 'weaponThumbnails'
+    'images\field-guide-plate.png' = 'fieldGuidePlate'
 }
 $resourceOptions = foreach ($resource in $resources.GetEnumerator()) {
     $path = Join-Path $AssetsDirectory $resource.Key
@@ -47,6 +50,7 @@ $compilerOptions = @(
     '/optimize+'
     $target
     "/win32icon:$icon"
+    "/win32manifest:$manifest"
     "/out:$output"
     '/r:System.Web.Extensions.dll'
     '/r:System.IO.Compression.dll'
@@ -56,4 +60,5 @@ $compilerOptions = @(
 if ($LASTEXITCODE -ne 0) {
     throw "C# compilation failed with exit code $LASTEXITCODE."
 }
+Copy-Item -LiteralPath (Join-Path $sourceDirectory 'App.config') -Destination ($output + '.config') -Force
 Write-Output $output

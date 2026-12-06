@@ -17,12 +17,17 @@ internal static class ExcelExport
 
     internal static void Save(string path, Inventory inventory)
     {
-        Save(path, inventory, null, null);
+        Save(path, inventory, null);
     }
 
-    internal static void Save(string path, Inventory inventory, string profile, HashSet<string> selected)
+    internal static void Save(string path, Inventory inventory, string sourcePath)
     {
-        SaveCore(path, inventory, profile, selected, null);
+        Save(path, inventory, null, null, sourcePath);
+    }
+
+    internal static void Save(string path, Inventory inventory, string profile, HashSet<string> selected, string sourcePath = null)
+    {
+        SaveCore(path, inventory, sourcePath, profile, selected, null);
     }
 
     internal static void SaveRecommended(string path, Inventory inventory, string weapon)
@@ -35,22 +40,27 @@ internal static class ExcelExport
         SaveTargets(path, inventory, weapon, Recommendations.AllStyles, targets);
     }
 
-    internal static void SaveTargets(string path, Inventory inventory, string weapon, string style, BuildTarget[] targets)
+    internal static void SaveTargets(string path, Inventory inventory, string weapon, string style, BuildTarget[] targets, string sourcePath = null)
     {
         if (targets == null || targets.Length == 0) throw new ArgumentException("没有找到所选武器与流派的评分目标。");
-        SaveCore(path, inventory, weapon, null, targets, style);
+        SaveCore(path, inventory, sourcePath, weapon, null, targets, style);
     }
 
     internal static void SaveDecorations(string path, Inventory inventory)
+    {
+        SaveDecorations(path, inventory, null);
+    }
+
+    internal static void SaveDecorations(string path, Inventory inventory, string sourcePath)
     {
         if (!String.IsNullOrEmpty(inventory.decorationError))
             throw new InvalidDataException(inventory.decorationError);
         if (inventory.decorations == null)
             throw new InvalidDataException("尚未读取该角色的装饰珠清单。");
-        SaveWorkbook(path, inventory.exportedAt, "装饰珠清单", DecorationSheet(inventory));
+        SaveWorkbook(path, sourcePath, inventory.exportedAt, "装饰珠清单", DecorationSheet(inventory));
     }
 
-    static void SaveCore(string path, Inventory inventory, string profile, HashSet<string> selected, BuildTarget[] builds, string style = null)
+    static void SaveCore(string path, Inventory inventory, string sourcePath, string profile, HashSet<string> selected, BuildTarget[] builds, string style = null)
     {
         string referenceName = null;
         XElement referenceSheet = null;
@@ -63,13 +73,71 @@ internal static class ExcelExport
         }
         string sheetName = inventory.NameForExport(@"\/:?*[]".ToCharArray(), 29) + "护石";
         var mainSheet = Worksheet(inventory, selected, builds, builds != null && profile == BuildFit.AllWeapons);
-        SaveWorkbook(path, inventory.exportedAt, sheetName, mainSheet, referenceName, referenceSheet);
+        SaveWorkbook(path, sourcePath, inventory.exportedAt, sheetName, mainSheet, referenceName, referenceSheet);
     }
 
-    static void SaveWorkbook(string path, string exportedAt, string sheetName, XElement mainSheet,
+    static string WorkbookDestination(string path, string sourcePath)
+    {
+        // Validate the user's spelling as well as the resolved path. Windows normalises
+        // trailing spaces and dots, and NTFS stream names are not independent files.
+        const string invalidName = "请选择以 .xlsx 结尾的 Excel 工作簿文件名。";
+        if (String.IsNullOrWhiteSpace(path) || !path.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
+            String.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(path))) throw new InvalidDataException(invalidName);
+        string destination = Path.GetFullPath(path);
+        string stem = Path.GetFileName(destination).Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        bool device = stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$" ||
+            (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal)) &&
+             "123456789¹²³".IndexOf(stem[3]) >= 0);
+        if (!String.Equals(Path.GetExtension(destination), ".xlsx", StringComparison.OrdinalIgnoreCase) ||
+            destination.StartsWith(@"\\.\", StringComparison.Ordinal) || destination.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+            destination.Substring(Path.GetPathRoot(destination).Length).IndexOf(':') >= 0 || device)
+            throw new InvalidDataException(invalidName);
+        if (!String.IsNullOrEmpty(sourcePath) && String.Equals(destination, Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("目标是读取的存档，请选择其他 Excel 文件名。");
+        return destination;
+    }
+
+    static XElement ReadPackageIndex(ZipArchive zip, string name, XmlReaderSettings settings)
+    {
+        var entry = zip.GetEntry(name);
+        if (entry == null) return null;
+        using (var data = entry.Open())
+        using (var reader = XmlReader.Create(data, settings)) return XElement.Load(reader);
+    }
+
+    static bool IsWorkbook(Stream stream)
+    {
+        // Check the package's document relationship, declared workbook type and XML root.
+        // An encrypted workbook cannot be identified here, so the user can save a new copy.
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 8 * 1024 * 1024 };
+        try {
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, true)) {
+                var rels = ReadPackageIndex(zip, "_rels/.rels", settings);
+                var types = ReadPackageIndex(zip, "[Content_Types].xml", settings);
+                if (rels == null || rels.Name != Relationships + "Relationships" || types == null || types.Name != Content + "Types") return false;
+                var document = rels.Elements(Relationships + "Relationship").FirstOrDefault(rel =>
+                    (string)rel.Attribute("TargetMode") != "External" && ((string)rel.Attribute("Type") == OfficeRel.NamespaceName + "/officeDocument" ||
+                    (string)rel.Attribute("Type") == "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"));
+                string target = document == null ? null : (string)document.Attribute("Target");
+                if (String.IsNullOrWhiteSpace(target)) return false;
+                string part = "/" + target.TrimStart('/');
+                if (!types.Elements(Content + "Override").Any(item => (string)item.Attribute("PartName") == part &&
+                    (string)item.Attribute("ContentType") == OfficeType + "sheet.main+xml")) return false;
+                var workbook = ReadPackageIndex(zip, part.Substring(1), settings);
+                if (workbook == null || workbook.Name.LocalName != "workbook") return false;
+                var ns = workbook.Name.Namespace;
+                return (ns == Sheet || ns.NamespaceName == "http://purl.oclc.org/ooxml/spreadsheetml/main") &&
+                    workbook.Elements(ns + "sheets").Elements(ns + "sheet").Any();
+            }
+        }
+        catch (InvalidDataException) { return false; }
+        catch (XmlException) { return false; }
+    }
+
+    static void SaveWorkbook(string path, string sourcePath, string exportedAt, string sheetName, XElement mainSheet,
         string referenceName = null, XElement referenceSheet = null)
     {
-        string destination = Path.GetFullPath(path);
+        string destination = WorkbookDestination(path, sourcePath);
         string folder = Path.GetDirectoryName(destination);
         Directory.CreateDirectory(folder);
         string temp = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
@@ -102,8 +170,14 @@ internal static class ExcelExport
                 WriteXml(zip, "xl/worksheets/sheet1.xml", mainSheet);
                 if (referenceSheet != null) WriteXml(zip, "xl/worksheets/sheet2.xml", referenceSheet);
             }
-            if (File.Exists(destination)) File.Replace(temp, destination, null);
-            else File.Move(temp, destination);
+            if (!File.Exists(destination)) File.Move(temp, destination);
+            else {
+                using (var existing = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)) {
+                    if (!IsWorkbook(existing))
+                        throw new InvalidDataException("无法确认目标是可读取的 .xlsx 工作簿。原文件已保留，请使用新的文件名。");
+                    File.Replace(temp, destination, null);
+                }
+            }
         }
         finally
         {

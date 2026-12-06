@@ -14,9 +14,12 @@ internal sealed class SaveLocationGuide : ToolStripDropDown
     }
 
     readonly Button closeButton = new Button {
-        Name = "closeSaveLocationGuide", Text = "关闭", AutoSize = true,
+        Name = "closeSaveLocationGuide", Text = "关闭", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
         Anchor = AnchorStyles.Right, Margin = Padding.Empty
     };
+    readonly TableLayoutPanel card;
+    readonly Label title;
+    readonly ToolStripControlHost content;
 
     internal SaveLocationGuide()
     {
@@ -25,7 +28,7 @@ internal sealed class SaveLocationGuide : ToolStripDropDown
         Padding = new Padding(1);
         BackColor = DeskTheme.Surface;
         Renderer = new GuideRenderer();
-        var card = new TableLayoutPanel {
+        card = new TableLayoutPanel {
             ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = DeskTheme.Surface, ForeColor = DeskTheme.Ink,
             Font = DeskTheme.Body, Padding = new Padding(14, 10, 14, 12)
@@ -34,10 +37,11 @@ internal sealed class SaveLocationGuide : ToolStripDropDown
         var heading = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty };
         heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        heading.Controls.Add(new Label {
+        title = new Label {
             Text = AccessibleName, Font = DeskTheme.Heading, ForeColor = DeskTheme.Forest, AutoSize = true,
             Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 16, 0)
-        }, 0, 0);
+        };
+        heading.Controls.Add(title,0,0);
         DeskTheme.StyleButton(closeButton);
         closeButton.Click += (s,e) => Close();
         heading.Controls.Add(closeButton, 1, 0);
@@ -51,14 +55,21 @@ internal sealed class SaveLocationGuide : ToolStripDropDown
             AutoSize = true, Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(8, 6, 8, 6),
             BackColor = DeskTheme.Canvas, ForeColor = DeskTheme.Forest
         }, 0, 2);
-        Items.Add(new ToolStripControlHost(card) {
+        content = new ToolStripControlHost(card) {
             AutoSize = false, Size = card.GetPreferredSize(Size.Empty), Padding = Padding.Empty, Margin = Padding.Empty
-        });
+        };
+        Items.Add(content);
     }
 
     internal void ShowBy(LinkLabel link)
     {
-        Show(link, new Point(link.Width, link.Height + Math.Max(4, link.Font.Height / 3)), ToolStripDropDownDirection.BelowLeft);
+        card.Font = DeskTheme.FontFor(link,DeskTheme.Body);
+        title.Font = DeskTheme.FontFor(link,DeskTheme.Heading);
+        int available = Screen.FromControl(link).WorkingArea.Width - DeskTheme.Pixels(link,24);
+        card.MaximumSize = new Size(Math.Min(available,DeskTheme.Pixels(link,530)),0);
+        card.PerformLayout();
+        content.Size = card.GetPreferredSize(card.MaximumSize);
+        Show(link, new Point(link.Width, link.Height + DeskTheme.Pixels(link,5)), ToolStripDropDownDirection.BelowLeft);
         closeButton.Focus();
     }
 }

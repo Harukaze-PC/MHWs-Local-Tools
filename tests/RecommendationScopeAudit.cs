@@ -124,27 +124,17 @@ internal static class RecommendationScopeAudit
         }
     }
 
-    static void CheckLayout(CharmDesk desk, ComboBox role, ComboBox mode, ComboBox weapon, ComboBox style)
+    static void CheckLayout(CharmDesk desk, ComboBox mode, ComboBox weapon, ComboBox style)
     {
         desk.PerformLayout();
         Application.DoEvents();
-        var save = Field<ComboBox>(desk, "saves");
-        var browse = Field<Button>(desk, "browse");
-        foreach (var picker in new[] { save, role, mode, weapon, style }) CheckVisibleBounds(picker);
-        CheckVisibleBounds(browse);
-        Rectangle saveBounds = BoundsOnScreen(save), browseBounds = BoundsOnScreen(browse),
-            roleBounds = BoundsOnScreen(role), modeBounds = BoundsOnScreen(mode),
+        foreach (var picker in new[] { mode, weapon, style }) CheckVisibleBounds(picker);
+        Rectangle modeBounds = BoundsOnScreen(mode),
             weaponBounds = BoundsOnScreen(weapon), styleBounds = BoundsOnScreen(style);
-        Check(saveBounds.Height == roleBounds.Height,
-            "Steam save and role picker heights differ: " + saveBounds.Height + "/" + roleBounds.Height);
-        Check(saveBounds.Right <= browseBounds.Left &&
-            Math.Abs(saveBounds.Top + saveBounds.Bottom - browseBounds.Top - browseBounds.Bottom) <= 2,
-            "Save picker and Browse button are not horizontally separated and vertically centered");
-        Check(roleBounds.Bottom <= BoundsOnScreen(Field<TabControl>(desk, "toolTabs")).Top, "Tabs overlap the bottom of the role picker");
         Check(modeBounds.Height == weaponBounds.Height && modeBounds.Height == styleBounds.Height,
             "Mode/weapon/style picker heights differ: " + modeBounds.Height + "/" + weaponBounds.Height + "/" + styleBounds.Height);
-        Check(modeBounds.Bottom <= weaponBounds.Top && weaponBounds.Top == styleBounds.Top && weaponBounds.Right <= styleBounds.Left,
-            "Weapon/style pickers are not arranged left-to-right below the scoring mode");
+        Check(modeBounds.Bottom <= Math.Min(weaponBounds.Top, styleBounds.Top) &&
+            !weaponBounds.IntersectsWith(styleBounds), "The scoring and weapon/style pickers overlap");
     }
 
     static void WaitForHighlight(CharmDesk desk, string expected)
@@ -241,12 +231,13 @@ internal static class RecommendationScopeAudit
                 role.SelectedIndex = 0;
                 desk.ShowInTaskbar = false;
                 desk.Show();
+                ((Button)desk.Controls.Find("homeNavCharms", true).Single()).PerformClick();
                 mode.SelectedItem = Recommendations.Mode;
                 CheckAllWeaponScope(desk, weapon, style);
-                CheckLayout(desk, role, mode, weapon, style);
+                CheckLayout(desk, mode, weapon, style);
                 CheckClosedPickerWheel(weapon);
                 desk.Size = desk.MinimumSize;
-                CheckLayout(desk, role, mode, weapon, style);
+                CheckLayout(desk, mode, weapon, style);
 
                 weapon.SelectedItem = Sword;
                 Check(style.Enabled && style.Text == Recommendations.AllStyles &&

@@ -19,8 +19,54 @@ internal sealed class Skill { public string name { get; set; } public int level 
 internal sealed class Socket { public string type { get; set; } public int level { get; set; } }
 internal sealed class Crafted { public string name { get; set; } public int rarity { get; set; } public Skill[] skills { get; set; } }
 
-internal class AppForm : Form
+internal partial class AppForm : Form
 {
+    bool initialLayoutPending = true;
+
+    internal AppForm()
+    {
+        // All forms are assembled in code using 96-DPI design dimensions.
+        // Defer the first scaling pass until the derived form has added its controls.
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        var fonts = new Dictionary<Control, Font>();
+        DeskTypography.Capture(this, fonts);
+        if (initialLayoutPending) {
+            initialLayoutPending = false;
+            minimumAt96 = MinimumSize;
+            initialClientAt96 = ClientSize;
+            ResumeLayout(true);
+            RestoreMinimumForMonitor();
+            AlignNewWindowDpi();
+            bool centerOwner = StartPosition == FormStartPosition.CenterParent && Owner != null;
+            var work = Screen.FromControl(centerOwner ? Owner : this).WorkingArea;
+            previousWorkArea = work;
+            if (WindowState == FormWindowState.Normal) {
+                Size opening = SizeForWorkArea(work, StartPosition != FormStartPosition.Manual);
+                int width = opening.Width, height = opening.Height;
+                var origin = Location;
+                if (centerOwner || StartPosition == FormStartPosition.CenterScreen) {
+                    var anchor = centerOwner ? Owner.Bounds : work;
+                    origin = new Point(anchor.Left + (anchor.Width - width) / 2,
+                        anchor.Top + (anchor.Height - height) / 2);
+                }
+                Bounds = new Rectangle(Math.Max(work.Left, Math.Min(origin.X, work.Right - width)),
+                    Math.Max(work.Top, Math.Min(origin.Y, work.Bottom - height)), width, height);
+            }
+        }
+        else {
+            AlignNewWindowDpi();
+            CheckNewWorkArea();
+        }
+        DeskTypography.Apply(fonts, DeviceDpi);
+        base.OnLoad(e);
+    }
+
     const int WmSetIcon = 0x80, ImageIcon = 1, LoadShared = 0x8000;
     // The C# compiler stores /win32icon as the executable's application icon group (32512).
     static readonly IntPtr IconGroup = new IntPtr(32512);
@@ -65,6 +111,12 @@ internal sealed class Inventory
     public List<Charm> talismans { get; set; }
     internal List<DecorationRow> decorations;
     internal string decorationError;
+    internal bool HasDecorationInventory { get { return decorations != null && String.IsNullOrEmpty(decorationError); } }
+    internal void SetDecorations(OfflineCharacter character)
+    {
+        decorationError = character.DecorationError;
+        decorations = String.IsNullOrEmpty(decorationError) ? DecorationInventory.ForCharacter(character) : null;
+    }
     internal bool showSlot;
     internal string DisplayName { get { return String.IsNullOrWhiteSpace(characterName) ? "角色 " + characterSlot : characterName; } }
     public override string ToString()
@@ -154,9 +206,7 @@ internal static class CharmFiles
         foreach (var character in source)
         {
             var inv = new Inventory { characterSlot = character.Slot, characterName = character.Name, exportedAt = time, talismans = new List<Charm>() };
-            inv.decorationError = character.DecorationError;
-            if (String.IsNullOrEmpty(inv.decorationError))
-                inv.decorations = DecorationInventory.ForCharacter(character);
+            inv.SetDecorations(character);
             foreach (var item in character.Talismans)
             {
                 var charm = new Charm { favorite = item.Favorite, equipped = item.Equipped,
@@ -242,7 +292,7 @@ internal sealed class MissingDecorations : AppForm
         }
         else
         {
-            var search = new TextBox(); var count = new Label();
+            var search = new DeskTextBox(); var count = new Label();
             layout.Controls.Add(ListHeader.Create("未持有装饰珠", character, "搜索珠名或技能", search, count), 0, 0);
 
             var grid = new DataGridView { AccessibleName = "未持有装饰珠清单", Dock = DockStyle.Fill,
@@ -252,16 +302,16 @@ internal sealed class MissingDecorations : AppForm
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill };
             DeskTheme.StyleGrid(grid);
             string[] labels = { "装饰珠名称", "类型", "所需孔级", "技能" };
-            int[] widths = { 32, 12, 15, 41 };
-            int[] minimumWidths = { 110, 55, 78, 124 };
             for (int i = 0; i < labels.Length; i++)
-                grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = labels[i], FillWeight = widths[i], MinimumWidth = minimumWidths[i] });
+                grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = labels[i], MinimumWidth = 32 });
+            ListHeader.FitColumns(grid, new[] { 135, 57, 86, 0 }, new[] { 240, 78, 95, 0 });
             grid.Columns[2].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
             grid.Columns[2].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             SkillEffectTips.BindGrid(grid);
             layout.Controls.Add(grid, 0, 1);
             Action filter = () => {
                 string query = search.Text.Trim();
+                grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
                 grid.Rows.Clear();
                 foreach (var item in missing)
                 {
@@ -278,10 +328,12 @@ internal sealed class MissingDecorations : AppForm
                 }
                 count.Text = query.Length == 0 ? "未持有 " + missing.Length + " 种" :
                     "匹配 " + grid.Rows.Count + " / " + missing.Length + " 种";
+                ListHeader.SizeVisibleRows(grid);
             };
             search.TextChanged += (s,e) => filter(); filter();
         }
-        var close = new Button { Text = "关闭", AutoSize = true, Anchor = AnchorStyles.Right, DialogResult = DialogResult.Cancel };
+        var close = new Button { Text = "关闭", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Anchor = AnchorStyles.Right, DialogResult = DialogResult.Cancel };
         DeskTheme.StyleButton(close); close.Margin = new Padding(0, 8, 0, 0);
         layout.Controls.Add(close, 0, 2); CancelButton = close;
     }
@@ -306,7 +358,12 @@ internal sealed partial class CharmDesk : AppForm
     readonly Label styleLabel = new Label { Text = "流派", AutoSize = true, Anchor = AnchorStyles.Left };
     readonly Button adjust = new Button();
     readonly Label status = new Label();
-    readonly TabControl toolTabs = new DeskTabs();
+    readonly TabControl toolTabs = new HomePages();
+    readonly TableLayoutPanel shell = new TableLayoutPanel(), page = new TableLayoutPanel();
+    readonly HomeArchiveDialog archive;
+    readonly Label breadcrumb = new Label();
+    readonly HomeRail homeRail;
+    HomeActionBar actionBar;
     readonly Label charmSummary = new Label(), decorationSummary = new Label();
     const int GodCharmScore = 17, SuperCharmScore = 19;
     readonly Label godCharmCount = new Label(), superCharmCount = new Label();
@@ -316,7 +373,9 @@ internal sealed partial class CharmDesk : AppForm
     double decorationProgress;
     readonly Button read = new Button(), preview = new Button(), export = new Button(), browse = new Button();
     readonly Button missingDecorations = new Button(), exportDecorations = new Button();
-    readonly Button openPlanner = new Button(), openManualPlanner = new Button();
+    readonly Button openPlanner = new HomeEntryButton(false), openManualPlanner = new HomeEntryButton(true);
+    const string DecorationRetry = "装饰珠库存未知。请打开左下角「当前角色」，点击「读取存档」重试。";
+    HomeLanding plannerLanding;
     PlannerForm plannerSession;
     PlannerEditor manualSession;
     Inventory plannerCharacter;
@@ -325,85 +384,67 @@ internal sealed partial class CharmDesk : AppForm
     {
         Text = AppName; Font = DeskTheme.Body;
         BackColor = DeskTheme.Canvas; ForeColor = DeskTheme.Ink;
-        ClientSize = new Size(828, 644); MinimumSize = new Size(600, 620); StartPosition = FormStartPosition.CenterScreen;
-        AutoScaleMode = AutoScaleMode.Dpi;
-        var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(18, 16, 18, 12) };
+        ClientSize = new Size(1120, 710); MinimumSize = new Size(560, 500); StartPosition = FormStartPosition.CenterScreen;
+        shell.Dock = DockStyle.Fill; shell.ColumnCount = 2; shell.RowCount = 1; shell.Margin = Padding.Empty;
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 188));
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        Controls.Add(shell);
+        page.Dock = DockStyle.Fill; page.ColumnCount = 1; page.RowCount = 3;
+        page.Margin = Padding.Empty; page.Padding = new Padding(28, 18, 28, 15);
         page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        Controls.Add(page);
+        shell.Controls.Add(page, 1, 0);
         var header = new TableLayoutPanel {
             Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, Margin = Padding.Empty,
-            Padding = new Padding(16, 10, 16, 12),
-            BackColor = DeskTheme.SaveHeader,
+            Padding = new Padding(0, 0, 0, 9),
+            BackColor = DeskTheme.Canvas,
             ForeColor = DeskTheme.Forest
         };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); page.Controls.Add(header, 0, 0);
-        var sourceHeading = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true, Margin = Padding.Empty };
-        sourceHeading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        sourceHeading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        sourceHeading.Controls.Add(new Label {
-            Text = "Steam 存档", Font = DeskTheme.Heading, AutoSize = true, Anchor = AnchorStyles.Left, Margin = Padding.Empty
-        }, 0, 0);
-        var locationHelp = new LinkLabel {
-            Name = "saveLocationHelp", Text = "在哪里找存档？", AccessibleName = "查看 Steam 存档位置说明", AutoSize = true,
-            Anchor = AnchorStyles.Right, Margin = Padding.Empty, LinkColor = DeskTheme.Forest,
-            ActiveLinkColor = DeskTheme.Forest, VisitedLinkColor = DeskTheme.Forest,
-            LinkBehavior = LinkBehavior.AlwaysUnderline, Font = DeskTheme.Caption
-        };
-        locationHelp.LinkClicked += (s,e) => saveLocationGuide.ShowBy(locationHelp);
-        saveLocationGuide.Closed += (s,e) => {
-            if (e.CloseReason == ToolStripDropDownCloseReason.Keyboard ||
-                e.CloseReason == ToolStripDropDownCloseReason.CloseCalled) locationHelp.Focus();
-        };
-        Disposed += (s,e) => saveLocationGuide.Dispose();
-        sourceHeading.Controls.Add(locationHelp, 1, 0); Add(header, sourceHeading);
-        var source = new TableLayoutPanel { ColumnCount = 3, Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0, 6, 0, 8) };
-        source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        source.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); source.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        saves.Name = "saves"; saves.AccessibleName = "Steam 存档";
-        saves.Anchor = AnchorStyles.Left | AnchorStyles.Right; saves.Margin = Padding.Empty;
-        saves.ForeColor = DeskTheme.Ink; saves.BackColor = DeskTheme.Surface;
-        saves.DropDownStyle = ComboBoxStyle.DropDownList;
-        WeaponThumbnails.ConfigureTextPicker(saves);
-        source.Controls.Add(saves, 0, 0);
+        header.Paint += (s,e) => { using (var pen = new Pen(DeskTheme.Border))
+            e.Graphics.DrawLine(pen, 0, header.Height-1, header.Width, header.Height-1); };
+        breadcrumb.AutoSize = true; breadcrumb.Dock = DockStyle.Top; breadcrumb.TextAlign = ContentAlignment.MiddleLeft;
+        breadcrumb.Font = DeskTheme.Caption; breadcrumb.ForeColor = DeskTheme.Muted;
+        breadcrumb.Margin = new Padding(0, 4, 0, 4); Add(header, breadcrumb);
+        foreach (var picker in new[] { saves, characters }) {
+            picker.Name = picker == saves ? "saves" : "characters";
+            picker.AccessibleName = picker == saves ? "Steam 存档" : "角色清单";
+            picker.DropDownStyle = ComboBoxStyle.DropDownList;
+            picker.Dock = DockStyle.Top; picker.Margin = Padding.Empty;
+            picker.ForeColor = DeskTheme.Ink; picker.BackColor = DeskTheme.Surface;
+            WeaponThumbnails.ConfigureTextPicker(picker);
+        }
+        browse.Name = "browse"; read.Name = "read";
         SetButton(browse, "选择文件…", Choose, false);
-        browse.Anchor = AnchorStyles.Left; browse.Margin = new Padding(8, 0, 0, 0);
-        source.Controls.Add(browse, 1, 0);
         SetButton(read, "读取存档", async () => await LoadSave(), true);
-        read.Anchor = AnchorStyles.Left; read.Margin = new Padding(8, 0, 0, 0);
-        source.Controls.Add(read, 2, 0); Add(header, source);
-        var roleRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Margin = Padding.Empty };
-        roleRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); roleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        roleRow.Controls.Add(new Label {
-            Text = "角色清单", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0)
-        }, 0, 0);
-        characters.Name = "characters"; characters.AccessibleName = "角色清单";
-        characters.Dock = DockStyle.Top; characters.Margin = Padding.Empty; characters.DropDownStyle = ComboBoxStyle.DropDownList;
-        characters.ForeColor = DeskTheme.Ink; characters.BackColor = DeskTheme.Surface;
-        WeaponThumbnails.ConfigureTextPicker(characters); roleRow.Controls.Add(characters, 1, 0); Add(header, roleRow);
+        archive = new HomeArchiveDialog(saves, characters, browse, read, saveLocationGuide);
+        Disposed += (s,e) => { archive.Dispose(); saveLocationGuide.Dispose(); };
         status.AutoSize = true; status.Dock = DockStyle.Top; status.UseMnemonic = false; status.Font = DeskTheme.Caption;
         status.Margin = new Padding(0, 6, 0, 0);
         status.Visible = false; Add(header, status);
 
-        toolTabs.AccessibleName = "工具选择"; toolTabs.Dock = DockStyle.Fill;
-        toolTabs.Margin = new Padding(0, 12, 0, 0); page.Controls.Add(toolTabs, 0, 1);
-        var charmTab = new TabPage("护石工具") { Padding = new Padding(14, 13, 14, 8), BackColor = DeskTheme.Surface };
-        var decorationTab = new TabPage("装饰珠工具") { Padding = new Padding(14, 13, 14, 8), BackColor = DeskTheme.Surface };
-        var plannerTab = new TabPage("配装器") { Padding = new Padding(14, 13, 14, 8), BackColor = DeskTheme.Surface };
+        toolTabs.Name = "toolTabs"; toolTabs.AccessibleName = "工具选择"; toolTabs.Dock = DockStyle.Fill;
+        toolTabs.Margin = Padding.Empty; page.Controls.Add(toolTabs, 0, 1);
+        var charmTab = new TabPage("护石仓库") { Padding = new Padding(14, 13, 14, 8), BackColor = DeskTheme.Surface };
+        var decorationTab = new TabPage("装饰珠仓库") { Padding = new Padding(14, 13, 14, 8), BackColor = DeskTheme.Surface };
+        var plannerTab = new TabPage("配装器") { Padding = Padding.Empty, BackColor = DeskTheme.Canvas };
         toolTabs.TabPages.AddRange(new[] { charmTab, decorationTab, plannerTab });
+        homeRail = new HomeRail(toolTabs, ShowArchive);
+        shell.Controls.Add(homeRail, 0, 0);
+        Resize += (s,e) => FitHomeWidth();
+        DpiChanged += (s,e) => BeginInvoke((Action)(() => {
+            if (!IsDisposed) { FitHomeWidth(); UpdateSkillHeadingFont(); }
+        }));
+        FontChanged += (s,e) => FitHomeWidth();
+        Load += (s,e) => FitHomeWidth();
         BuildPlannerEntries(plannerTab);
         Disposed += (s,e) => ClosePlannerSession();
-        toolTabs.SelectedIndex = 0;
-        var charmLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        charmLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        charmLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        charmLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        charmTab.Controls.Add(charmLayout);
-        charmLayout.Controls.Add(BuildCharmTierCards(), 0, 0);
+        toolTabs.SelectedIndex = 2;
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
-        charmLayout.Controls.Add(scroll, 0, 1);
+        charmTab.Controls.Add(scroll);
         var grid = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); scroll.Controls.Add(grid);
         // Wrapping skills can change the grid height during a scrollbar layout pass.
@@ -420,6 +461,7 @@ internal sealed partial class CharmDesk : AppForm
                 scroll.PerformLayout();
             }));
         };
+        Add(grid, BuildCharmTierCards());
         charmSummary.AutoSize = true; charmSummary.Margin = new Padding(0, 3, 0, 8);
         charmSummary.ForeColor = DeskTheme.Muted; Add(grid, charmSummary);
         BuildDecorationCard(decorationTab);
@@ -478,12 +520,6 @@ internal sealed partial class CharmDesk : AppForm
         weapons.SelectedIndexChanged += (s,e) => { PopulateStyles(); RefreshRecommendedSelection(); };
         styles.SelectedIndexChanged += (s,e) => { if (!rebuildingStyles) RefreshRecommendedSelection(); };
         RefreshRecommendedSelection();
-        var buttons = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1,
-            Margin = new Padding(0, 7, 0, 0) };
-        buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        page.Controls.Add(buttons, 0, 2);
         SetButton(preview, "查看护石", async () => {
             try { await ShowPreview(); }
             catch (Exception error) { if (!IsDisposed) MessageBox.Show(this, error.Message, Text); }
@@ -493,11 +529,13 @@ internal sealed partial class CharmDesk : AppForm
             using (var dialog = new MissingDecorations((Inventory)characters.SelectedItem)) dialog.ShowDialog(this);
         }, true);
         SetButton(exportDecorations, "导出装饰珠 Excel", async () => await SaveExcel(true), false);
-        AddActionColumn(buttons, 1, export, exportDecorations);
-        AddActionColumn(buttons, 2, preview, missingDecorations);
+        actionBar = new HomeActionBar(new[] { export, exportDecorations }, new[] { preview, missingDecorations });
+        page.Controls.Add(actionBar,0,2);
         toolTabs.SelectedIndexChanged += (s,e) => UpdateToolButtons();
         UpdateToolButtons();
         characters.SelectedIndexChanged += (s,e) => { SetStatus(""); UpdateCharacterSummary(); UpdateState(); };
+        UpdateCharacterSummary();
+        UpdateState();
         HandleCreated += (s,e) => { if (characters.SelectedItem != null) UpdateCharmHighlights(); };
         if (detectSaves)
         {
@@ -516,21 +554,6 @@ internal sealed partial class CharmDesk : AppForm
     static void Add(TableLayoutPanel grid, Control control)
     { int row = grid.RowCount++; grid.RowStyles.Add(new RowStyle(SizeType.AutoSize)); grid.Controls.Add(control, 0, row); }
 
-    static void AddActionColumn(TableLayoutPanel buttons, int column, params Button[] actions)
-    {
-        var slot = new Panel { Anchor = AnchorStyles.Left, Margin = Padding.Empty, TabIndex = column };
-        buttons.Controls.Add(slot, column, 0);
-        slot.Controls.AddRange(actions);
-        // All tools share the same column positions, regardless of button caption width.
-        int width = actions.Max(button => button.GetPreferredSize(Size.Empty).Width);
-        int height = actions.Max(button => button.GetPreferredSize(Size.Empty).Height);
-        slot.Size = new Size(width + 6, height + 6);
-        foreach (var button in actions)
-        {
-            button.AutoSize = false;
-            button.Bounds = new Rectangle(3, 3, width, height);
-        }
-    }
 
     TableLayoutPanel BuildCharmTierCards()
     {
@@ -615,7 +638,7 @@ internal sealed partial class CharmDesk : AppForm
         openPlanner.Name = "openPlanner";
         SetButton(openPlanner, "按技能搜索配装", () => {
             var inventory = characters.SelectedItem as Inventory;
-            UsePlannerCharacter(inventory);
+            if (!UsePlannerCharacter(inventory)) return;
             if (plannerSession == null || plannerSession.IsDisposed)
             {
                 plannerSession = new PlannerForm(inventory == null ? null : inventory.talismans,
@@ -627,32 +650,17 @@ internal sealed partial class CharmDesk : AppForm
         openManualPlanner.Name = "openManualPlanner";
         SetButton(openManualPlanner, "自定义手动配装", () => {
             var inventory = characters.SelectedItem as Inventory;
-            UsePlannerCharacter(inventory);
+            if (!UsePlannerCharacter(inventory)) return;
             if (manualSession == null || manualSession.IsDisposed) {
                 var request = PlanRules.MakeRequest(inventory == null ? null : inventory.talismans,
                     inventory == null ? null : inventory.decorations);
                 manualSession = new PlannerEditor(request);
-                if (inventory != null) manualSession.Text += " · " + inventory.DisplayName;
+                manualSession.Text += inventory == null ? " · 图鉴试配" : " · " + inventory.DisplayName;
             }
             manualSession.ShowDialog(this);
         }, true);
-        var entries = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1 };
-        entries.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        Add(entries, PlannerEntryCard(openPlanner, "选择目标技能，自动搜索配装。可锁定指定防具或护石。"));
-        Add(entries, PlannerEntryCard(openManualPlanner, "逐件选装备、装珠，查看技能与套装效果。"));
-        page.AutoScroll = true;
-        page.Controls.Add(entries);
-    }
-
-    static TableLayoutPanel PlannerEntryCard(Button entry, string description)
-    {
-        var card = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 1, Padding = new Padding(16, 12, 16, 12), Margin = new Padding(0, 0, 0, 12), BackColor = DeskTheme.Tint };
-        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        entry.Anchor = AnchorStyles.Left; entry.Margin = Padding.Empty;
-        Add(card, entry);
-        Add(card, new Label { Text = description, Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0, 6, 0, 0) });
-        return card;
+        plannerLanding = new HomeLanding(openPlanner, openManualPlanner);
+        page.Controls.Add(plannerLanding);
     }
 
     void ClosePlannerSession()
@@ -664,15 +672,19 @@ internal sealed partial class CharmDesk : AppForm
         plannerCharacter = null;
     }
 
-    void UsePlannerCharacter(Inventory inventory)
+    bool UsePlannerCharacter(Inventory inventory)
     {
-        if (plannerCharacter == inventory) return;
-        ClosePlannerSession();
-        plannerCharacter = inventory;
+        if (plannerCharacter != inventory || (inventory != null && !inventory.HasDecorationInventory)) {
+            ClosePlannerSession();
+            plannerCharacter = inventory;
+        }
+        return inventory == null || inventory.HasDecorationInventory;
     }
 
     void BuildDecorationCard(TabPage page)
     {
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
+        page.Controls.Add(scroll);
         decorationCard.ColumnCount = 1;
         decorationCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         decorationCard.Dock = DockStyle.Top;
@@ -707,14 +719,14 @@ internal sealed partial class CharmDesk : AppForm
         decorationSummary.Margin = Padding.Empty;
         Add(decorationCard, decorationSummary);
         decorationCard.Visible = false;
-        page.Controls.Add(decorationCard);
+        scroll.Controls.Add(decorationCard);
 
         decorationMessage.AutoSize = true;
         decorationMessage.Dock = DockStyle.Top;
         decorationMessage.Padding = new Padding(16, 14, 16, 14);
         decorationMessage.ForeColor = DeskTheme.Forest; decorationMessage.BackColor = DeskTheme.Tint;
         decorationMessage.Text = "读取存档并选择角色后，可查看装饰珠收集进度。";
-        page.Controls.Add(decorationMessage);
+        scroll.Controls.Add(decorationMessage);
     }
 
     void UpdateToolButtons()
@@ -722,30 +734,68 @@ internal sealed partial class CharmDesk : AppForm
         bool charms = toolTabs.SelectedIndex <= 0;
         preview.Visible = export.Visible = charms;
         missingDecorations.Visible = exportDecorations.Visible = toolTabs.SelectedIndex == 1;
+        bool planner = toolTabs.SelectedIndex == 2;
+        homeRail.MarkPage(toolTabs.SelectedIndex);
+        actionBar.Visible = !planner;
+        if (toolTabs.SelectedTab != null) breadcrumb.Text = "本机工具   /   " + toolTabs.SelectedTab.Text;
+    }
+    void ShowArchive()
+    {
+        UpdateState();
+        archive.MatchOwnerFont(this);
+        status.Visible = false;
+        try { archive.ShowDialog(this); }
+        finally {
+            status.Visible = status.Text.Length > 0;
+            homeRail.FocusProfile();
+        }
+    }
+    protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+    {
+        if (toolTabs.Enabled && (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab)))
+        {
+            int count = toolTabs.TabCount;
+            int direction = (keyData & Keys.Shift) == 0 ? 1 : -1;
+            toolTabs.SelectedIndex = (toolTabs.SelectedIndex + count + direction) % count;
+            return true;
+        }
+        return base.ProcessCmdKey(ref message, keyData);
+    }
+    void FitHomeWidth()
+    {
+        if (!IsHandleCreated || homeRail == null) return;
+        int scaleWidth = DeskTheme.Pixels(this, 100);
+        Func<int,int> px = n => (int)Math.Round(n * scaleWidth / 100f);
+        int logicalWidth = ClientSize.Width * 100 / Math.Max(1,scaleWidth);
+        int rail = logicalWidth < 700 ? 107 : logicalWidth < 925 ? 151 : 188;
+        int inset = logicalWidth < 700 ? 10 : logicalWidth < 925 ? 18 : 28;
+        shell.ColumnStyles[0].Width = px(rail);
+        page.Padding = new Padding(px(inset), px(logicalWidth < 700 ? 10 : 16), px(inset), px(12));
     }
     void SetStatus(string message)
     {
         status.Text = message;
-        status.Visible = message.Length > 0;
+        status.Visible = message.Length > 0 && !archive.Visible;
     }
     void UpdateCharacterSummary()
     {
         var inv = characters.SelectedItem as Inventory;
-        UsePlannerCharacter(inv);
+        homeRail.UpdateCharacter(inv);
+        bool canPlan = UsePlannerCharacter(inv);
+        openPlanner.AccessibleDescription = canPlan ? "选择目标技能，自动搜索配装。可锁定指定防具或护石。" : DecorationRetry;
+        openManualPlanner.AccessibleDescription = canPlan ? "逐件选装备、装珠，查看技能与套装效果。" : DecorationRetry;
+        plannerLanding.SetInventoryHint(inv == null ? "图鉴试配，不计入角色护石和装饰珠。" :
+            canPlan ? "用当前角色持有的护石与装饰珠搭配装备。" : "该角色的护石已读取，装饰珠库存未知。");
         UpdateCharmHighlights();
-        if (inv == null)
+        archive.SetStatus(canPlan ? "" : "装饰珠库存未知，请点击「读取存档」重试。");
+        int total = inv == null ? 0 : DecorationInventory.CatalogCount;
+        if (inv == null || !canPlan || total == 0)
         {
             decorationCard.Visible = false;
-            decorationMessage.Text = "读取存档并选择角色后，可查看装饰珠收集进度。";
-            decorationMessage.Visible = true;
-            return;
-        }
-        int total = DecorationInventory.CatalogCount;
-        if (inv.decorations == null || total == 0)
-        {
-            decorationCard.Visible = false;
-            decorationMessage.Text = total == 0 ? "装饰珠图鉴暂不可用。" :
-                inv.decorationError ?? "尚未读取该角色的装饰珠清单。";
+            decorationHeadline.Text = decorationSummary.Text = decorationMeter.AccessibleDescription = "";
+            decorationMessage.Text = inv == null ? "读取存档并选择角色后，可查看装饰珠收集进度。" :
+                !canPlan ? DecorationRetry + (String.IsNullOrEmpty(inv.decorationError) ? "" : Environment.NewLine + inv.decorationError) :
+                "装饰珠图鉴暂不可用。";
             decorationMessage.Visible = true;
             return;
         }
@@ -759,6 +809,7 @@ internal sealed partial class CharmDesk : AppForm
         decorationMeter.Invalidate();
         decorationSummary.Text = String.Format("图鉴共 {0} 种　·　已持有 {1} 种　·　未持有 {2} 种",
             total, total - missing, missing);
+        decorationMessage.Text = "";
         decorationMessage.Visible = false;
         decorationCard.Visible = true;
     }
@@ -804,9 +855,9 @@ internal sealed partial class CharmDesk : AppForm
     }
     void DisplaySkills()
     {
+        UpdateSkillHeadingFont();
         if (Profile == NoRating)
         {
-            skillPreview.Font = DeskTheme.Body;
             skillPreview.ForeColor = DeskTheme.Muted;
             skillPreview.Text = "仅列出护石，不计算分数。";
             UpdateState();
@@ -814,12 +865,16 @@ internal sealed partial class CharmDesk : AppForm
         }
         var preset = Preset;
         var names = preset == null ? custom.OrderBy(name => name, StringComparer.CurrentCulture).ToArray() : preset.DefaultSkills;
-        skillPreview.Font = DeskTheme.Heading;
         skillPreview.ForeColor = DeskTheme.Forest;
         skillPreview.Text = (preset == null ? "已选技能" : "有效技能") + "  ·  " + names.Length + " 项"
             + (preset != null && preset.IsEdited ? " · 已编辑" : "");
         selectedSkillsPanel.SetSkills(names, preset == null ? "点击「编辑技能」选择参与评分的技能。" : "当前仅计算孔位分。");
         UpdateState();
+    }
+
+    void UpdateSkillHeadingFont()
+    {
+        skillPreview.Font = DeskTheme.FontFor(this, Profile == NoRating ? DeskTheme.Body : DeskTheme.Heading);
     }
 
     void AdjustSkills()
@@ -854,7 +909,7 @@ internal sealed partial class CharmDesk : AppForm
     }
     void SetButton(Button button, string text, Action action, bool primary)
     {
-        button.Text = text; button.AutoSize = true; button.Padding = new Padding(10, 3, 10, 3);
+        button.Text = text; button.AutoSize = true; button.AutoSizeMode = AutoSizeMode.GrowAndShrink; button.Padding = new Padding(10, 3, 10, 3);
         DeskTheme.StyleButton(button, primary);
         button.Click += (s,e) => { try { action(); } catch (Exception error) { MessageBox.Show(this, error.Message, Text); } };
     }
@@ -862,7 +917,7 @@ internal sealed partial class CharmDesk : AppForm
     {
         using (var box = new OpenFileDialog { Title = "选择 Steam userdata 下的荒野角色存档", Filter = "荒野角色存档|data001Slot.bin" })
         {
-            if (box.ShowDialog(this) != DialogResult.OK) return;
+            if (box.ShowDialog(archive) != DialogResult.OK) return;
             if (!saves.Items.Contains(box.FileName)) saves.Items.Add(box.FileName);
             saves.SelectedItem = box.FileName;
         }
@@ -880,18 +935,26 @@ internal sealed partial class CharmDesk : AppForm
         busy = true; characters.Items.Clear(); UpdateCharacterSummary(); UpdateState();
         try
         {
-            if (path == null) { SetStatus("尚未找到本机 Steam 存档，请点「选择文件」。"); return; }
-            SetStatus("正在读取护石和装饰珠…");
+            if (path == null) {
+                archive.SetStatus("尚未找到本机 Steam 存档，请点「选择文件」。");
+                SetStatus("尚未找到本机 Steam 存档，请从左下角「当前角色」选择存档。"); return;
+            }
+            SetStatus(""); archive.SetStatus("正在读取护石和装饰珠…");
             var list = await Task.Run(() => CharmFiles.Read(path));
             if (list.Count == 0) {
                 rememberedCharacterSlot = null;
-                SetStatus("这个存档里没有已建立的角色。"); return;
+                archive.SetStatus("这个存档里没有已建立的角色。");
+                SetStatus("存档中没有角色，请从左下角「当前角色」选择存档。"); return;
             }
             var next = list.FirstOrDefault(item => item.characterSlot == rememberedCharacterSlot) ?? list[0];
             characters.Items.AddRange(list.ToArray());
+            archive.SetStatus("");
             characters.SelectedItem = next;
         }
-        catch (Exception e) { SetStatus("读取失败：" + e.Message); }
+        catch (Exception e) {
+            archive.SetStatus("读取失败：" + e.Message);
+            SetStatus("存档读取失败，请从左下角「当前角色」查看详情。");
+        }
         finally { busy = false; UpdateState(); }
     }
     void UpdateState()
@@ -899,9 +962,10 @@ internal sealed partial class CharmDesk : AppForm
         var inv = characters.SelectedItem as Inventory;
         bool ready = !busy && !writingFile;
         preview.Enabled = export.Enabled = ready && inv != null && (Profile != CustomRating || custom.Count > 0);
-        missingDecorations.Enabled = exportDecorations.Enabled = ready && inv != null;
+        missingDecorations.Enabled = exportDecorations.Enabled = ready && inv != null && inv.HasDecorationInventory;
+        openPlanner.Enabled = openManualPlanner.Enabled = ready && (inv == null || inv.HasDecorationInventory);
         saves.Enabled = browse.Enabled = characters.Enabled = ready; read.Enabled = ready && saves.SelectedIndex >= 0;
-        toolTabs.Enabled = profiles.Enabled = recommendationScope.Enabled = selectedSkillsPanel.Enabled = ready;
+        homeRail.Enabled = toolTabs.Enabled = profiles.Enabled = recommendationScope.Enabled = selectedSkillsPanel.Enabled = ready;
         styles.Enabled = ready && SelectedWeapon != BuildFit.AllWeapons;
         adjust.Enabled = ready && (Preset != null || Profile == CustomRating);
     }
@@ -952,6 +1016,7 @@ internal sealed partial class CharmDesk : AppForm
         {
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             string mode = Profile, weapon = SelectedWeapon, style = SelectedStyle, path = dialog.FileName;
+            string sourcePath = characterSelectionPath;
             var selected = new HashSet<string>(custom);
             var builds = SelectedTargets();
             writingFile = true;
@@ -960,10 +1025,10 @@ internal sealed partial class CharmDesk : AppForm
             try
             {
                 await Task.Run(() => {
-                    if (decorationsOnly) ExcelExport.SaveDecorations(path, inventory);
-                    else if (builds != null) ExcelExport.SaveTargets(path, inventory, weapon, style, builds);
-                    else if (mode == CustomRating) ExcelExport.Save(path, inventory, CustomRating, selected);
-                    else ExcelExport.Save(path, inventory);
+                    if (decorationsOnly) ExcelExport.SaveDecorations(path, inventory, sourcePath);
+                    else if (builds != null) ExcelExport.SaveTargets(path, inventory, weapon, style, builds, sourcePath);
+                    else if (mode == CustomRating) ExcelExport.Save(path, inventory, CustomRating, selected, sourcePath);
+                    else ExcelExport.Save(path, inventory, sourcePath);
                 });
             }
             finally { writingFile = false; SetStatus(""); UpdateState(); }
@@ -974,13 +1039,21 @@ internal sealed partial class CharmDesk : AppForm
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Length == 3 && args[0] == "--export")
+        if (args.Length > 0 && String.Equals(args[0], "--export", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var inv in CharmFiles.Read(args[1]))
-            {
-                ExcelExport.Save(Path.Combine(args[2], "我的护石-" + inv.FileLabel + ".xlsx"), inv);
+            if (args.Length != 3) {
+                Console.Error.WriteLine("用法：--export <存档文件> <输出目录>");
+                return 2;
             }
-            return 0;
+            try {
+                foreach (var inv in CharmFiles.Read(args[1]))
+                    ExcelExport.Save(Path.Combine(args[2], "我的护石-" + inv.FileLabel + ".xlsx"), inv, args[1]);
+                return 0;
+            }
+            catch (Exception error) {
+                Console.Error.WriteLine("导出失败：" + error.Message);
+                return 1;
+            }
         }
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Application.Run(new CharmDesk()); return 0;
     }

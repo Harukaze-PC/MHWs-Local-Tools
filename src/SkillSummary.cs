@@ -31,6 +31,9 @@ internal sealed class SkillSummary : Panel
         Dock = DockStyle.Top;
         Margin = new Padding(0, 4, 0, 0);
         ContextMenuStrip = copyMenu;
+        FontChanged += (s,e) => ArrangeSections();
+        HandleCreated += (s,e) => ArrangeSections();
+        DpiChangedAfterParent += (s,e) => ArrangeSections();
         var copyItem = copyMenu.Items.Add("复制技能名", null, (s,e) => {
             var label = copyMenu.SourceControl as Label;
             if (label != null) CopyText(label.Tag as string ?? label.Text);
@@ -69,20 +72,20 @@ internal sealed class SkillSummary : Panel
             Text = summary;
             for (int i = 0; i < categories.Length; i++) {
                 string name = categories[i];
-                var heading = MakeLabel(name, categoryFont, DeskTheme.Forest);
+                var heading = MakeLabel(name, DeskTheme.FontFor(this,categoryFont), DeskTheme.Forest);
                 var labels = lookup[name].Select(skill => {
-                    var label = MakeLabel(skill, DeskTheme.Body, DeskTheme.Ink);
+                    var label = MakeLabel(skill, null, DeskTheme.Ink);
                     label.BackColor = DeskTheme.Canvas;
                     label.Padding = new Padding(Math.Max(5, Font.Height / 3), 0, Math.Max(5, Font.Height / 3), 0);
                     label.AccessibleDescription = SkillEffects.Describe(skill, 0);
                     effects.SetToolTip(label, label.AccessibleDescription);
                     return label;
                 }).ToArray();
-                var count = MakeLabel(labels.Length + " 项", DeskTheme.Caption, DeskTheme.Muted);
+                var count = MakeLabel(labels.Length + " 项", DeskTheme.FontFor(this,DeskTheme.Caption), DeskTheme.Muted);
                 heading.Tag = count.Tag = lines[i];
                 sections.Add(new Section { Heading = heading, Count = count, Skills = labels });
             }
-            if (sections.Count == 0) empty = MakeLabel(emptyMessage, DeskTheme.Body, DeskTheme.Muted);
+            if (sections.Count == 0) empty = MakeLabel(emptyMessage, null, DeskTheme.Muted);
             ArrangeSections();
         } finally { ResumeLayout(); }
     }
@@ -106,7 +109,8 @@ internal sealed class SkillSummary : Panel
     {
         int width = layoutWidth = ClientSize.Width;
         if (width <= 0) return;
-        int gap = Math.Max(4, Font.Height / 4), inset = 2 * gap;
+        int textHeight = TextRenderer.MeasureText("国Ag",Font,Size.Empty,TextFormatFlags.NoPadding).Height;
+        int gap = Math.Max(DeskTheme.Pixels(this,4), textHeight / 4), inset = 2 * gap;
         int rowPad = gap + gap / 2;
         int y = 0;
         if (empty != null) {
@@ -114,19 +118,30 @@ internal sealed class SkillSummary : Panel
             y = empty.Bottom + inset;
         }
         if (sections.Count > 0) {
+            var headingFont = DeskTheme.FontFor(this,categoryFont);
+            var countFont = DeskTheme.FontFor(this,DeskTheme.Caption);
+            foreach (var section in sections) {
+                section.Heading.Font = headingFont;
+                section.Count.Font = countFont;
+            }
             int headingWidth = sections.Max(section => section.Heading.PreferredWidth);
             int countWidth = sections.Max(section => section.Count.PreferredWidth);
             int countLeft = inset + headingWidth + gap;
             int namesLeft = countLeft + countWidth + 3 * gap;
-            int pillHeight = Font.Height + gap + 2;
+            int captionHeight = Math.Max(TextRenderer.MeasureText("国Ag",headingFont,Size.Empty,TextFormatFlags.NoPadding).Height,
+                TextRenderer.MeasureText("国Ag",countFont,Size.Empty,TextFormatFlags.NoPadding).Height);
+            int pillHeight = Math.Max(textHeight,captionHeight) + DeskTheme.Pixels(this,4);
+            int longest = sections.Max(section => section.Skills.Max(skill => skill.PreferredWidth));
+            bool separateHeading = namesLeft + longest + inset > width;
             foreach (var section in sections) {
                 y += rowPad;
                 section.Heading.SetBounds(inset, y, headingWidth, pillHeight);
                 section.Count.SetBounds(countLeft, y, countWidth, pillHeight);
-                int x = namesLeft, line = y;
+                int start = separateHeading ? inset : namesLeft;
+                int x = start, line = separateHeading ? y + pillHeight + gap : y;
                 foreach (var skill in section.Skills) {
-                    int w = skill.PreferredWidth;
-                    if (x > namesLeft && x + w > width - inset) { x = namesLeft; line += pillHeight + gap; }
+                    int w = Math.Min(Math.Max(1,width-start-inset),skill.PreferredWidth);
+                    if (x > start && x + w > width - inset) { x = start; line += pillHeight + gap; }
                     skill.SetBounds(x, line, w, pillHeight);
                     x += w + gap + gap / 2;
                 }
@@ -140,7 +155,7 @@ internal sealed class SkillSummary : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        int gap = Math.Max(4, Font.Height / 4);
+        int gap = Math.Max(DeskTheme.Pixels(this,4), (int)Math.Ceiling(Font.GetHeight(DeviceDpi)) / 4);
         using (var line = new Pen(DeskTheme.Tint))
             foreach (var section in sections) {
                 int y = section.Heading.Top - gap - gap / 2;

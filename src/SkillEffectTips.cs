@@ -31,6 +31,10 @@ internal static class SkillEffectTips
     static extern bool ScreenToClient(IntPtr window, ref Point point);
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     static extern IntPtr Send(IntPtr window, int message, IntPtr index, IntPtr coordinates);
+    [DllImport("gdi32.dll")]
+    static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    static extern bool GetTextExtentPoint32(IntPtr dc, string text, int length, out Size size);
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     static extern IntPtr GetItemRect(IntPtr window, int message, IntPtr index, out Rect rect);
 
@@ -72,13 +76,36 @@ internal static class SkillEffectTips
         {
             if (char.IsWhiteSpace(text[i])) continue;
             Point start = box.GetPositionFromCharIndex(i);
-            if (point.Y < start.Y || point.Y >= start.Y + box.Font.Height || point.X < start.X) continue;
+            if (point.Y < start.Y || point.X < start.X) continue;
+            Size glyph = EditGlyphSize(box,text[i]);
+            if (point.Y >= start.Y + glyph.Height) continue;
             Point next = i + 1 < text.Length ? box.GetPositionFromCharIndex(i + 1) : start;
             int width = next.Y == start.Y && next.X > start.X ? next.X - start.X :
-                TextRenderer.MeasureText(text[i].ToString(), box.Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+                glyph.Width;
             if (point.X < start.X + width) return i;
         }
         return -1;
+    }
+
+    static Size EditGlyphSize(TextBox box, char letter)
+    {
+        // The EDIT window may use a monitor-corrected HFONT different from the
+        // managed Font. Hit-test the same character cell that Windows painted.
+        string text = letter.ToString();
+        var font = Send(box.Handle,0x0031,IntPtr.Zero,IntPtr.Zero);
+        using (var graphics = box.CreateGraphics()) {
+            var dc = graphics.GetHdc();
+            var previous = font == IntPtr.Zero ? IntPtr.Zero : SelectObject(dc,font);
+            try {
+                Size size;
+                if (GetTextExtentPoint32(dc,text,text.Length,out size)) return size;
+            }
+            finally {
+                if (previous != IntPtr.Zero) SelectObject(dc,previous);
+                graphics.ReleaseHdc(dc);
+            }
+            return TextRenderer.MeasureText(graphics,text,box.Font,Size.Empty,TextFormatFlags.NoPadding);
+        }
     }
 
     internal static void BindCombo(ComboBox combo, Func<int, string> name, Func<int, int> level)
@@ -228,15 +255,16 @@ internal static class SkillEffectTips
         void Show(string text, Point reference)
         {
             var area = Screen.FromPoint(reference).WorkingArea;
-            int width = Math.Max(80, Math.Min(460, area.Width - 24));
-            size = TextRenderer.MeasureText(text, control.Font, new Size(width - 16, Int32.MaxValue), Format);
-            size = new Size(Math.Min(width, size.Width + 16), size.Height + 12);
+            int pad = DeskTheme.Pixels(control,8), verticalPad = DeskTheme.Pixels(control,6);
+            int width = Math.Max(DeskTheme.Pixels(control,80), Math.Min(DeskTheme.Pixels(control,460), area.Width-3*pad));
+            size = TextRenderer.MeasureText(text, control.Font, new Size(width-2*pad, Int32.MaxValue), Format);
+            size = new Size(Math.Min(width, size.Width+2*pad),size.Height+2*verticalPad);
             if (tip == null) {
                 tip = new ToolTip { ShowAlways = true, UseFading = false, UseAnimation = false, OwnerDraw = true };
                 tip.Popup += (s, e) => e.ToolTipSize = size;
                 tip.Draw += (s, e) => {
                     e.DrawBackground(); e.DrawBorder();
-                    var bounds = Rectangle.Inflate(e.Bounds, -8, -6);
+                    var bounds = Rectangle.Inflate(e.Bounds,-DeskTheme.Pixels(control,8),-DeskTheme.Pixels(control,6));
                     TextRenderer.DrawText(e.Graphics, e.ToolTipText, control.Font, bounds, SystemColors.InfoText, Format);
                 };
             }

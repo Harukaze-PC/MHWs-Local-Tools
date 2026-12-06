@@ -41,12 +41,34 @@ internal static class WeaponThumbnails
         ConfigurePicker(box, false);
     }
 
+    internal static void FitCategoryWidth(ComboBox box)
+    {
+        Action fit = () => {
+            int longest = box.Items.Cast<object>().Select(item => TextRenderer.MeasureText(box.GetItemText(item),box.Font).Width)
+                .DefaultIfEmpty(0).Max();
+            box.Width = Math.Max(DeskTheme.Pixels(box,112),longest+DeskTheme.Pixels(box,30));
+        };
+        box.FontChanged += (s,e) => fit();
+        box.HandleCreated += (s,e) => fit();
+        box.DpiChangedAfterParent += (s,e) => fit();
+        fit();
+    }
+
     static void ConfigurePicker(ComboBox box, bool showIcons)
     {
         box.DrawMode = DrawMode.OwnerDrawFixed;
-        Action sizeRows = () => box.ItemHeight = box.Font.Height + (box.Font.Height * 3 + 3) / 4;
+        Action sizeRows = () => {
+            const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+            int textHeight = TextRenderer.MeasureText("国Ag",box.Font,Size.Empty,flags).Height;
+            if (box.IsHandleCreated) using (var g = box.CreateGraphics())
+                textHeight = TextRenderer.MeasureText(g,"国Ag",box.Font,Size.Empty,flags).Height;
+            int preferred = textHeight + DeskTheme.Pixels(box,7);
+            if (box.ItemHeight != preferred) box.ItemHeight = preferred;
+        };
         sizeRows();
         box.FontChanged += (s,e) => sizeRows();
+        box.HandleCreated += (s,e) => sizeRows();
+        box.DpiChangedAfterParent += (s,e) => sizeRows();
         box.MaxDropDownItems = 13;
         box.DropDown += (s,e) => {
             if (box.Items.Count == 0) return;

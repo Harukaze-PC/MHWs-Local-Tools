@@ -12,7 +12,9 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
     readonly TableLayoutPanel rolls = Table(5, 1);
     readonly Button configure = ActionButton("设置孔位");
     readonly List<PlanPiece> weaponChoices = new List<PlanPiece>();
-    readonly Dictionary<string, PlanPiece> gogDrafts = new Dictionary<string, PlanPiece>();
+    readonly Dictionary<string, PlanPiece> weaponDrafts = new Dictionary<string, PlanPiece>();
+    readonly bool compact;
+    ColumnStyle familyWidth;
     bool syncing;
 
     internal event EventHandler WeaponChanged;
@@ -20,17 +22,18 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
     internal PlanPiece Weapon { get; private set; }
     internal bool IsCustomOrUnspecified { get { return weaponName.SelectedIndex < 2; } }
 
-    internal PlannerWeaponPicker()
+    internal PlannerWeaponPicker(bool compact = false)
     {
+        this.compact = compact;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Dock = DockStyle.Top;
-        Font = DeskTheme.Body;
         Margin = new Padding(0, 6, 0, 8);
         ColumnCount = 4;
         RowCount = 3;
         ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 126));
+        familyWidth = new ColumnStyle(SizeType.Absolute, 126);
+        ColumnStyles.Add(familyWidth);
         ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -45,7 +48,11 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
         WeaponThumbnails.ConfigureWeaponPicker(weaponType);
         WeaponThumbnails.ConfigureTextPicker(weaponName);
         weaponType.FontChanged += delegate { SizeTypeColumn(); };
-        SizeTypeColumn();
+        // WinForms also scales absolute table columns while a window crosses monitors.
+        // Re-measure after that pass has finished, using the destination control's font.
+        EventHandler fitType = delegate { if (IsHandleCreated) BeginInvoke((MethodInvoker)SizeTypeColumn); };
+        HandleCreated += fitType;
+        DpiChangedAfterParent += fitType;
         Controls.Add(weaponType, 1, 0);
         Controls.Add(weaponName, 2, 0);
         var trailing = Flow();
@@ -78,6 +85,7 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
         Controls.Add(rolls, 0, 2);
         SetColumnSpan(rolls, 4);
 
+        if (compact) ArrangeInSidebar();
         weaponType.SelectedIndexChanged += delegate { if (!syncing) FillWeapons(); };
         weaponName.SelectedIndexChanged += delegate { if (!syncing) SelectWeapon(); };
         configure.Click += delegate { ConfigureSlots(); };
@@ -85,10 +93,64 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
         weaponType.SelectedIndex = 0;
     }
 
+    void ArrangeInSidebar()
+    {
+        SuspendLayout();
+        var label = GetControlFromPosition(0, 0);
+        label.Text = "使用武器";
+        var selectors = Table(2, 1);
+        selectors.AutoSize = true;
+        familyWidth = new ColumnStyle(SizeType.Absolute, 110);
+        selectors.ColumnStyles.Add(familyWidth);
+        selectors.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        selectors.Controls.Add(weaponType, 0, 0); selectors.Controls.Add(weaponName, 1, 0);
+        var settings = Table(2, 1);
+        settings.AutoSize = true;
+        settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        settings.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        settings.Controls.Add(label, 0, 0); settings.Controls.Add(configure, 1, 0);
+        Controls.Clear(); ColumnStyles.Clear(); RowStyles.Clear();
+        ColumnCount = 1; RowCount = 5;
+        ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int row = 0; row < RowCount; row++) RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Controls.Add(settings, 0, 0); Controls.Add(selectors, 0, 1);
+        Controls.Add(weaponInfo, 0, 2); SetColumnSpan(weaponInfo, 1);
+        // Each roll keeps its full width when the conditions column gets narrow.
+        var seriesLabel = rolls.GetControlFromPosition(0, 0);
+        var groupLabel = rolls.GetControlFromPosition(2, 0);
+        var note = rolls.GetControlFromPosition(4, 0);
+        rolls.Controls.Clear(); rolls.ColumnStyles.Clear(); rolls.RowStyles.Clear();
+        rolls.ColumnCount = 2; rolls.RowCount = 2;
+        rolls.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); rolls.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        rolls.RowStyles.Add(new RowStyle(SizeType.AutoSize)); rolls.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rolls.Controls.Add(seriesLabel, 0, 0); rolls.Controls.Add(groupLabel, 1, 0);
+        rolls.Controls.Add(series, 0, 1); rolls.Controls.Add(group, 1, 1);
+        note.Dispose();
+        Controls.Add(rolls, 0, 3); SetColumnSpan(rolls, 1);
+        Controls.Add(gogWeaponInfo, 0, 4);
+        weaponInfo.Name = "planWeaponInfo"; gogWeaponInfo.Name = "planGogInfo";
+        foreach (var info in new[] { weaponInfo, gogWeaponInfo }) {
+            info.AutoSize = true; info.Dock = DockStyle.Top;
+        }
+        ClientSizeChanged += delegate {
+            if (ClientSize.Width <= SystemInformation.VerticalScrollBarWidth) return;
+            foreach (var info in new[] { weaponInfo, gogWeaponInfo }) {
+                int width = Math.Max(1, ClientSize.Width - Padding.Horizontal - info.Margin.Horizontal);
+                if (info.MaximumSize.Width != width) info.MaximumSize = new Size(width, 0);
+            }
+        };
+        Margin = new Padding(0, 2, 0, 4);
+        ResumeLayout(true);
+    }
+
     void SizeTypeColumn()
     {
-        int label = BuildFit.Weapons.Max(name => TextRenderer.MeasureText(name, weaponType.Font).Width);
-        ColumnStyles[1].Width = Math.Max(126, label + weaponType.ItemHeight + SystemInformation.VerticalScrollBarWidth + 20);
+        if (!weaponType.IsHandleCreated || IsDisposed) return;
+        using (var graphics = weaponType.CreateGraphics()) {
+            int label = BuildFit.Weapons.Max(name => TextRenderer.MeasureText(graphics, name, weaponType.Font).Width);
+            familyWidth.Width = Math.Max(DeskTheme.Pixels(weaponType, compact ? 106 : 126), label + weaponType.ItemHeight +
+                SystemInformation.VerticalScrollBarWidth + weaponType.Margin.Horizontal + DeskTheme.Pixels(weaponType, 16));
+        }
     }
 
     void SetWeapon(PlanPiece piece)
@@ -104,8 +166,8 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
             string info = String.Join("    ·    ", texts);
             configure.Visible = weaponName.SelectedIndex == 1;
             gogWeaponInfo.Visible = rolls.Visible = gog;
-            weaponInfo.Visible = !gog;
-            if (gog) gogWeaponInfo.Text = info;
+            weaponInfo.Visible = !gog && (!compact || weaponName.SelectedIndex != 0);
+            if (gog) gogWeaponInfo.Text = (compact ? "词条各计 1 件　·　" : "") + info;
             else weaponInfo.Text = weaponName.SelectedIndex == 0 ?
                 "当前只计算防具和护石。选择具体武器可计入它的技能和孔位。" : info;
         }
@@ -136,9 +198,9 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
     {
         if (weaponName.SelectedIndex < 0) return;
         var selected = weaponChoices[weaponName.SelectedIndex];
+        PlanPiece saved;
+        if (weaponDrafts.TryGetValue(selected.Key, out saved)) selected = saved;
         if (PlannerCatalog.IsGog(selected)) {
-            PlanPiece saved;
-            if (gogDrafts.TryGetValue(selected.Key, out saved)) selected = saved;
             syncing = true;
             try {
                 foreach (var pick in new[] { series, group })
@@ -169,14 +231,14 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
         var basis = weaponChoices[weaponName.SelectedIndex];
         if (!PlannerCatalog.IsGog(basis)) return;
         if (series.SelectedIndex <= 0 && group.SelectedIndex <= 0) {
-            gogDrafts.Remove(basis.Key);
+            weaponDrafts.Remove(basis.Key);
             SetWeapon(basis);
             return;
         }
         var piece = CopyWeapon(basis);
         if (series.SelectedIndex > 0) piece.Sets[series.Text] = 1;
         if (group.SelectedIndex > 0) piece.Sets[group.Text] = 1;
-        gogDrafts[basis.Key] = piece;
+        weaponDrafts[basis.Key] = piece;
         SetWeapon(piece);
     }
 
@@ -190,7 +252,7 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
     void ConfigureSlots()
     {
         if (weaponName.SelectedIndex != 1) return;
-        using (var dialog = new Form { Text = "自定武器孔位", StartPosition = FormStartPosition.CenterParent, Font = DeskTheme.Body, ForeColor = DeskTheme.Ink, BackColor = DeskTheme.Canvas, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, AutoScaleMode = AutoScaleMode.Dpi, ClientSize = new Size(430, 167) }) {
+        using (var dialog = new AppForm { Text = "自定武器孔位", StartPosition = FormStartPosition.CenterParent, Font = DeskTheme.Body, ForeColor = DeskTheme.Ink, BackColor = DeskTheme.Canvas, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, AutoScaleMode = AutoScaleMode.Dpi, ClientSize = new Size(430, 167) }) {
             var table = Table(2, 3);
             table.Padding = new Padding(14);
             table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -228,6 +290,7 @@ internal sealed class PlannerWeaponPicker : TableLayoutPanel
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
             var piece = CopyWeapon(weaponChoices[weaponName.SelectedIndex]);
             foreach (var slot in slots) if (slot.SelectedIndex > 0) piece.Slots.Add(new PlanSlot { Weapon = true, Level = slot.SelectedIndex });
+            weaponDrafts[piece.Key] = piece;
             SetWeapon(piece);
         }
     }

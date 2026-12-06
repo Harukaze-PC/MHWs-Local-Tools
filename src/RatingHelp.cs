@@ -36,7 +36,8 @@ internal sealed class RatingHelp : AppForm
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var close = new Button {
-            Name = "closeRatingHelp", Text = "关闭", AutoSize = true, Padding = new Padding(8, 2, 8, 2), Anchor = AnchorStyles.Right,
+            Name = "closeRatingHelp", Text = "关闭", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(8, 2, 8, 2), Anchor = AnchorStyles.Right,
             DialogResult = DialogResult.Cancel
         };
         DeskTheme.StyleButton(close);
@@ -67,6 +68,28 @@ internal sealed class RatingHelp : AppForm
         };
         page.Controls.Add(text);
         tabs.TabPages.Add(page);
+        // RichEdit stores document sizes in points. Apply the styled runs after the
+        // first monitor layout, because changing the control font resets its selection formatting.
+        bool pending = false;
+        Action refresh = () => {
+            if (pending || !IsHandleCreated || IsDisposed || Disposing) return;
+            pending = true;
+            BeginInvoke((Action)(() => {
+                pending = false;
+                if (!text.IsDisposed) FormatRules(text);
+            }));
+        };
+        Shown += (s,e) => refresh();
+        DpiChanged += (s,e) => refresh();
+        text.FontChanged += (s,e) => refresh();
+        FormatRules(text);
+    }
+
+    static void FormatRules(RichTextBox text)
+    {
+        int start = text.SelectionStart, length = text.SelectionLength;
+        text.ZoomFactor = 1f;
+        text.Clear();
         AppendRule(text, "护石评分 = 技能的等效分 + 孔位的等效分\n", DeskTheme.Title, DeskTheme.Forest);
         AppendRule(text, "只计算当前方案选中的有效技能。\n\n", DeskTheme.Body, DeskTheme.Muted);
         AppendRule(text, "护石技能等效分\n", DeskTheme.Heading, DeskTheme.Forest);
@@ -75,14 +98,14 @@ internal sealed class RatingHelp : AppForm
         AppendRule(text, "护石孔位等效分\n", DeskTheme.Heading, DeskTheme.Forest);
         AppendRule(text, "武器 1 级孔计 3 分\n防具孔按孔级分别计 1、2、3 分\n\n", DeskTheme.Body, DeskTheme.Ink);
         AppendRule(text, "所选范围有多个流派或属性变体时，程序分别计算，显示最高分。", DeskTheme.Body, DeskTheme.Muted);
-        text.Select(0, 0);
-        text.ScrollToCaret();
+        text.Select(Math.Min(start,text.TextLength),Math.Min(length,Math.Max(0,text.TextLength-start)));
     }
     static void AppendRule(RichTextBox text, string value, Font font, Color color)
     {
+        text.Select(text.TextLength,0);
         text.SelectionFont = font;
         text.SelectionColor = color;
-        text.AppendText(value);
+        text.SelectedText = value;
     }
 
     void AddPriceTable()
@@ -102,12 +125,10 @@ internal sealed class RatingHelp : AppForm
             DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right };
         category.Items.Add("全部分类");
         category.Items.AddRange(SkillCatalog.Categories);
-        category.Font = DeskTheme.Body;
         WeaponThumbnails.ConfigureTextPicker(category);
-        foreach (string name in SkillCatalog.Categories)
-            category.Width = Math.Max(category.Width, TextRenderer.MeasureText(name, category.Font).Width + SystemInformation.VerticalScrollBarWidth + 24);
+        WeaponThumbnails.FitCategoryWidth(category);
         category.SelectedIndex = 0;
-        var search = new TextBox { Name = "priceSearch", AccessibleName = "搜索技能", BorderStyle = BorderStyle.FixedSingle,
+        var search = new DeskTextBox { Name = "priceSearch", AccessibleName = "搜索技能", BorderStyle = BorderStyle.FixedSingle,
             BackColor = DeskTheme.Surface, ForeColor = DeskTheme.Ink, Anchor = AnchorStyles.Left | AnchorStyles.Right };
         filters.Controls.Add(new Label { Text = "分类", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = DeskTheme.Muted }, 0, 0);
         filters.Controls.Add(category, 1, 0);
@@ -156,9 +177,17 @@ internal sealed class RatingHelp : AppForm
         category.SelectedIndexChanged += (sender, args) => populate();
         search.TextChanged += (sender, args) => populate();
         populate();
-        // Preserve full cell contents when the window narrows or a search reduces the result set.
-        foreach (DataGridViewColumn column in grid.Columns)
-            column.MinimumWidth = column.GetPreferredWidth(DataGridViewAutoSizeColumnMode.AllCells, true);
+        // Measure the native grid once its fonts and HWND are on the display that will show it.
+        Action fitColumns = () => {
+            if (grid.IsDisposed) return;
+            foreach (DataGridViewColumn column in grid.Columns) {
+                column.MinimumWidth = 5;
+                column.MinimumWidth = column.GetPreferredWidth(DataGridViewAutoSizeColumnMode.AllCells,true);
+            }
+        };
+        grid.HandleCreated += (s,e) => grid.BeginInvoke(fitColumns);
+        grid.DpiChangedAfterParent += (s,e) => grid.BeginInvoke(fitColumns);
+        Shown += (s,e) => BeginInvoke(fitColumns);
         layout.Controls.Add(grid, 0, 1);
         layout.Controls.Add(count, 0, 2);
         page.Controls.Add(layout);

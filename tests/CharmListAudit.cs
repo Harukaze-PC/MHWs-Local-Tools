@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -124,12 +125,54 @@ internal static class CharmListAudit
             Check(warningCells["A" + warningNumber] == "待核对", "Missing score warning in " + path);
     }
 
+    static void CheckDisplayedList()
+    {
+        var inventory = new Inventory { characterName = "清单测试", talismans = new List<Charm>() };
+        for (int i = 0; i < 241; i++) {
+            var charm = Sample("护石 " + i, "会心击【属性】", 1);
+            charm.skills.Add(new Skill { name = "体力回复量提升", level = 2 });
+            charm.skills.Add(new Skill { name = "火耐性", level = 2 });
+            charm.slots.Add(new Socket { type = "armor", level = 2 });
+            inventory.talismans.Add(charm);
+        }
+        var rows = InventoryRow.Create(inventory, null, null, false);
+        using (var preview = new CharmPreview(inventory, "不评分", false, false, false, rows)) {
+            preview.ShowInTaskbar = false; preview.Opacity = 0; preview.Show();
+            var grid = Grid(preview);
+            var search = (TextBox)preview.Controls.Find("previewSearch", true).Single();
+            var details = (TextBox)preview.Controls.Find("previewDetails", true).Single();
+            var original = preview.Size;
+            foreach (var size in new[] { preview.MinimumSize, original, preview.MinimumSize, original }) {
+                preview.Size = size; Application.DoEvents();
+                Check(grid.Columns["skills"].Width > grid.Columns["slots"].Width, "Long skill lists lost their share of the table");
+                Check(grid.DefaultCellStyle.WrapMode == DataGridViewTriState.True, "Long properties should wrap");
+                grid.CurrentCell = grid.Rows[240].Cells["skills"];
+                foreach (var query in new[] { "无此项", "无此项。", "护石 11", "", "无此项", "" }) {
+                    search.Text = query; Application.DoEvents();
+                    Check(grid.RowCount == (query == "" ? 241 : query == "护石 11" ? 11 : 0), "Repeated filter produced an incorrect row count");
+                }
+                int next = details.GetFirstCharIndexFromLine(1);
+                Check(next > 0, "Details should show the skill and slot lines");
+                int line = details.GetPositionFromCharIndex(next).Y - details.GetPositionFromCharIndex(0).Y;
+                using (var graphics = grid.CreateGraphics()) {
+                    int gridText = TextRenderer.MeasureText(graphics, "护石", grid.Font).Height;
+                    Check(line > 0 && Math.Abs(gridText - line) <= DeskTheme.Pixels(grid, 4),
+                        "Native details and the grid should share the same text scale");
+                }
+                Check(details.ClientSize.Height >= 2 * line && details.ClientSize.Height <= 3 * line,
+                    "Two lines of detail should fit without a fixed-height blank panel");
+            }
+        }
+    }
+
     [STAThread]
     static int Main()
     {
         string folder = Path.Combine(Path.GetTempPath(), "mhws-charm-list-audit-" + Guid.NewGuid().ToString("N"));
         try
         {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
             var alpha = Sample("Alpha", "攻击", 2);
             alpha.skills.Add(new Skill { name = "耳塞", level = 1 });
             alpha.slots.Add(new Socket { type = "weapon", level = 1 });
@@ -152,6 +195,7 @@ internal static class CharmListAudit
             Check(raw.Select(row => row.Charm).SequenceEqual(new[] { alpha, warning, zulus[1], zulus[0] }), "Unexpected unscored sort order");
             Check(scored.Select(row => row.Charm).SequenceEqual(new[] { zuluHigh, alpha, zuluLow, warning }), "Unexpected scored sort order");
             CheckPreview(inventory, raw, recommended);
+            if (Environment.UserInteractive) CheckDisplayedList();
 
             Directory.CreateDirectory(folder);
             string rawPath = Path.Combine(folder, "raw.xlsx"), scoredPath = Path.Combine(folder, "scored.xlsx"),

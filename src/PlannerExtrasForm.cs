@@ -12,15 +12,16 @@ internal sealed class PlannerExtrasForm : AppForm
     readonly PlanResult initial;
     readonly Dictionary<string, PlanResult> freeUpgrades;
     readonly Dictionary<string, PlanResult> tested = new Dictionary<string, PlanResult>();
+    readonly HashSet<string> verified = new HashSet<string>();
     readonly Dictionary<int, string> jewelNames;
     readonly BackgroundWorker worker = new BackgroundWorker { WorkerReportsProgress = true, WorkerSupportsCancellation = true };
     readonly ComboBox category = new DropdownPicker { Name = "extraSkillCategory", AccessibleName = "追加技能分类",
         DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
-    readonly TextBox filter = new TextBox { Dock = DockStyle.Fill, AccessibleName = "筛选追加技能" };
-    readonly ListBox skills = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, AccessibleName = "可试算的普通技能" };
+    readonly TextBox filter = new DeskTextBox { Dock = DockStyle.Fill, AccessibleName = "筛选追加技能" };
+    readonly ListBox skills = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true, AccessibleName = "可试算的普通技能" };
     readonly Label title = new Label { AutoSize = true, ForeColor = DeskTheme.Forest, Font = DeskTheme.Heading };
-    readonly Label status = new Label { Dock = DockStyle.Fill, ForeColor = DeskTheme.Muted, AutoEllipsis = true };
-    readonly TextBox summary = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+    readonly Label status = new Label { Dock = DockStyle.Top, AutoSize = true, ForeColor = DeskTheme.Muted };
+    readonly TextBox summary = new DeskTextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
         BackColor = DeskTheme.Surface, ForeColor = DeskTheme.Ink, AccessibleName = "配装变更明细" };
     readonly Button test = ActionButton("试算更高等级", false), apply = ActionButton("添加并采用", true);
     readonly Button close = ActionButton("关闭", false);
@@ -48,12 +49,14 @@ internal sealed class PlannerExtrasForm : AppForm
         internal PlanResult Initial, Previous;
         internal string Skill;
         internal int Cap;
+        internal bool Verified, FinishVerification;
     }
 
     internal PlannerExtrasForm(PlanRequest request, PlanResult initial, string weaponType = null)
     {
         this.request = request;
         this.initial = initial;
+        DeskNativeFont.Bind(skills);
         freeUpgrades = PlannerExtras.FreeUpgrades(request, initial);
         jewelNames = request.Jewels.GroupBy(j => j.Id).ToDictionary(g => g.Key, g => g.First().Name);
         if (weaponType == null && request.Weapon != null) weaponType = request.Weapon.WeaponType;
@@ -71,18 +74,23 @@ internal sealed class PlannerExtrasForm : AppForm
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(800, 480);
-        MinimumSize = new Size(650, 415);
+        MinimumSize = new Size(495, 330);
 
-        var page = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 3 };
-        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 37));
-        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 63));
+        var page = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 3 };
+        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(page);
         var hint = new Label { Text = "保留现有目标和锁定项。列表优先显示当前已带、或用一颗闲置珠即可取得的技能。", AutoSize = true,
+            Font = DeskTheme.Caption, ForeColor = DeskTheme.Muted,
             Margin = new Padding(3, 0, 3, 12) };
-        page.Controls.Add(hint, 0, 0); page.SetColumnSpan(hint, 2);
+        page.Controls.Add(hint, 0, 0);
+        var viewport = new Panel { AutoScroll = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        var body = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 37)); body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 63));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); body.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+        viewport.Controls.Add(body); page.Controls.Add(viewport, 0, 1);
         var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = new Padding(0, 0, 10, 0) };
         left.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize)); left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -96,17 +104,39 @@ internal sealed class PlannerExtrasForm : AppForm
         left.Controls.Add(category, 1, 0);
         left.Controls.Add(new Label { Text = "跨类搜索", Anchor = AnchorStyles.Left, AutoSize = true, ForeColor = DeskTheme.Forest }, 0, 1);
         left.Controls.Add(filter, 1, 1); left.Controls.Add(skills, 0, 2); left.SetColumnSpan(skills, 2);
-        page.Controls.Add(left, 0, 1);
+        body.Controls.Add(left, 0, 0);
         var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
         right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        right.RowStyles.Add(new RowStyle(SizeType.AutoSize)); right.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+        right.RowStyles.Add(new RowStyle(SizeType.AutoSize)); right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         right.Controls.Add(title, 0, 0); right.Controls.Add(status, 0, 1); right.Controls.Add(summary, 0, 2);
-        page.Controls.Add(right, 1, 1);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false,
+        body.Controls.Add(right, 1, 0);
+        Action fit = delegate {
+            int width = viewport.ClientSize.Width - SystemInformation.VerticalScrollBarWidth;
+            if (width < 1) return;
+            bool stacked = width < DeskTheme.Pixels(this, 570);
+            body.SuspendLayout();
+            body.ColumnStyles[0].Width = stacked ? 100 : 37; body.ColumnStyles[1].Width = stacked ? 0 : 63;
+            int listHeight = category.PreferredHeight + filter.PreferredHeight + skills.ItemHeight * 4 + DeskTheme.Pixels(this, 16);
+            int detailWidth = stacked ? width : width * 63 / 100;
+            int descriptionHeight = title.GetPreferredSize(new Size(detailWidth, 0)).Height +
+                status.GetPreferredSize(new Size(detailWidth, 0)).Height + summary.Font.Height * 4 + DeskTheme.Pixels(this, 18);
+            body.RowStyles[0].SizeType = stacked ? SizeType.Absolute : SizeType.Percent;
+            body.RowStyles[0].Height = stacked ? listHeight : 100;
+            body.RowStyles[1].SizeType = stacked ? SizeType.Percent : SizeType.Absolute;
+            body.RowStyles[1].Height = stacked ? 100 : 0;
+            body.SetCellPosition(right, new TableLayoutPanelCellPosition(stacked ? 0 : 1, stacked ? 1 : 0));
+            int minimum = stacked ? listHeight + descriptionHeight : Math.Max(listHeight, descriptionHeight);
+            body.Height = Math.Max(viewport.ClientSize.Height, minimum);
+            body.ResumeLayout(true);
+        };
+        viewport.ClientSizeChanged += delegate { fit(); };
+        status.TextChanged += delegate { fit(); }; title.TextChanged += delegate { fit(); };
+        Shown += delegate { fit(); };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true,
             FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 10, 0, 0) };
         actions.Controls.Add(close); actions.Controls.Add(apply); actions.Controls.Add(test);
-        page.Controls.Add(actions, 0, 2); page.SetColumnSpan(actions, 2);
+        page.Controls.Add(actions, 0, 2);
         close.DialogResult = DialogResult.Cancel;
         CancelButton = close;
 
@@ -128,12 +158,12 @@ internal sealed class PlannerExtrasForm : AppForm
             var trial = (Trial)e.Argument;
             var runner = (BackgroundWorker)s;
             try {
-                e.Result = PlannerExtras.Find(trial.Request, trial.Initial, trial.Previous, trial.Skill, trial.Cap,
+                e.Result = PlannerExtras.FindBest(trial.Request, trial.Initial, trial.Previous, trial.Skill, trial.Cap,
                     () => runner.CancellationPending, (level, fixedGear) => {
                         string message = "正在试算 " + trial.Skill + " Lv." + level +
                             (fixedGear ? "，先调整现有装备的装饰品…" : "，搜索可替换的装备…");
                         runner.ReportProgress(0, Tuple.Create(trial, message));
-                    });
+                    }, out trial.Verified, trial.FinishVerification);
             } catch (OperationCanceledException) { e.Cancel = true; }
         };
         worker.ProgressChanged += (s, e) => OnUi(delegate {
@@ -141,13 +171,18 @@ internal sealed class PlannerExtrasForm : AppForm
             if (activeTrial == progress.Item1 && test.Enabled && !worker.CancellationPending) status.Text = progress.Item2;
         });
         worker.RunWorkerCompleted += (s, e) => OnUi(delegate {
+            var trial = activeTrial;
             activeTrial = null;
             SetBusy(false);
             if (closeAfterSearch) { DialogResult = DialogResult.Cancel; Close(); return; }
             var c = (Choice)skills.SelectedItem;
             if (e.Error != null) status.Text = "试算中断。" + e.Error.Message;
             else if (e.Cancelled) status.Text = "已停止试算。";
-            else { tested[c.Name] = (PlanResult)e.Result; ShowResult(c, tested[c.Name], true); }
+            else {
+                if (trial.Verified) verified.Add(c.Name);
+                tested[c.Name] = (PlanResult)e.Result;
+                ShowResult(c, tested[c.Name], true);
+            }
         });
         FormClosing += (s, e) => {
             if (!busy) return;
@@ -227,11 +262,15 @@ internal sealed class PlannerExtrasForm : AppForm
         preview = result;
         int level = Math.Min(c.Cap, PlannerExtras.Level(result, c.Name));
         bool improved = level > c.Goal;
-        string label = level == c.Cap ? "已达到技能上限" : searched ? "本次搜索找到的等级" : "当前可直接采用";
+        bool highest = verified.Contains(c.Name) || level == c.Cap;
+        string label = level == c.Cap ? "已达到技能上限" : highest ? "已核对，当前条件最高可达" :
+            searched ? "目前已找到" : "当前可直接采用";
         status.Text = improved ? label + "  ·  " + c.Name + " Lv." + level :
-            searched ? "本次搜索未找到可追加的等级。" : "可试算调整装饰品、护石和防具后的等级。";
-        if (searched && level < c.Cap) status.Text += " 搜索有预算限制，更高等级仍可能有解。";
-        test.Enabled = !busy && level < c.Cap;
+            highest ? "已核对，在保留现有目标的条件下无法再提高。" :
+            searched ? "目前未找到可追加的等级。" : "可试算调整装饰品、护石和防具后的等级。";
+        if (searched && !highest) status.Text += " 核对未完成，可继续核对到结束，也可随时停止。";
+        test.Text = searched && !highest ? "继续核对最高等级" : "试算更高等级";
+        test.Enabled = !busy && !highest;
         apply.Enabled = !busy && improved;
         summary.Text = improved ? Describe(result, c.Name) : "";
     }
@@ -246,7 +285,8 @@ internal sealed class PlannerExtrasForm : AppForm
         var c = skills.SelectedItem as Choice;
         if (c == null) return;
         if (!IsHandleCreated) CreateHandle();
-        activeTrial = new Trial { Request = request, Initial = initial, Previous = preview, Skill = c.Name, Cap = c.Cap };
+        activeTrial = new Trial { Request = request, Initial = initial, Previous = preview, Skill = c.Name, Cap = c.Cap,
+            FinishVerification = tested.ContainsKey(c.Name) };
         SetBusy(true);
         worker.RunWorkerAsync(activeTrial);
     }
@@ -267,7 +307,8 @@ internal sealed class PlannerExtrasForm : AppForm
         if (busy || c == null || preview == null) return;
         int level = Math.Min(c.Cap, PlannerExtras.Level(preview, c.Name));
         if (level <= c.Goal) return;
-        Added = new PlanGoal { Name = c.Name, Level = level, Required = true };
+        var previous = request.Goals.FirstOrDefault(g => !g.IsSet && g.Name == c.Name);
+        Added = new PlanGoal { Name = c.Name, Level = level, Required = previous == null || previous.Required };
         var goals = request.Goals.Where(g => g.IsSet || g.Name != c.Name).Concat(new[] { Added }).ToList();
         Chosen = PlanRules.Create(preview.Pieces, preview.Mounted, request.Jewels, goals);
         DialogResult = DialogResult.OK;

@@ -71,64 +71,60 @@ internal static class PlannerExtras
     internal static PlanResult Find(PlanRequest source, PlanResult initial, PlanResult previous, string skill, int cap,
         Func<bool> cancelled, Action<int, bool> report)
     {
+        bool verified;
+        var best = FindBest(source, initial, previous, skill, cap, cancelled, report, out verified);
+        if (cancelled()) throw new OperationCanceledException();
+        return best;
+    }
+
+    internal static PlanResult FindBest(PlanRequest source, PlanResult initial, PlanResult previous, string skill, int cap,
+        Func<bool> cancelled, Action<int, bool> report, out bool verified, bool finishVerification = false)
+    {
         if (!source.Goals.All(g => PlanRules.Actual(initial, g) >= g.Level))
             throw new ArgumentException("请先选择一套满足全部现有目标的配装。");
 
-        // Keep a verified baseline even if we exhaust the search while exploring higher levels.
+        // The current build remains a legal lower bound when the player stops the trial.
         var best = previous ?? initial;
         int bestLevel = Math.Min(cap, Level(best, skill));
         int bestPieces = ChangedPieces(initial, best).Length, bestSockets = ChangedSockets(initial, best).Length;
         var elapsed = Stopwatch.StartNew();
         const int budgetMs = 15000;
-        for (int target = cap; target > bestLevel && elapsed.ElapsedMilliseconds < budgetMs; target--)
+        verified = bestLevel == cap;
+        for (int pass = 0; pass < 2 && !verified && !cancelled(); pass++)
         {
-            // Try rearranging the selected loadout first. This also protects a low-change
-            // solution from being crowded out by the general search's result limit.
-            for (int pass = 0; pass < 2; pass++)
+            bool sameEquipment = pass == 0;
+            var request = new PlanRequest {
+                Weapon = source.Weapon, Candidates = source.Candidates, Jewels = source.Jewels,
+                Locked = sameEquipment ? (PlanPiece[])initial.Pieces.Clone() : source.Locked,
+                Pinned = source.Pinned,
+                Goals = source.Goals.Where(g => g.IsSet || g.Name != skill)
+                    .Select(g => new PlanGoal { Name = g.Name, Level = g.Level, IsSet = g.IsSet, Required = true })
+                    .ToList()
+            };
+            // Holding the other targets fixed and maximizing this single preference obtains
+            // its highest reachable level in one search, including when the cap is unattainable.
+            request.Goals.Add(new PlanGoal { Name = skill, Level = cap, Required = false });
+            report(cap, sameEquipment);
+            long deadline = sameEquipment ? 900L : (finishVerification ? long.MaxValue : budgetMs);
+            bool interrupted = false;
+            var found = PlannerSearch.Run(request, () => {
+                interrupted = elapsed.ElapsedMilliseconds >= deadline || cancelled();
+                return interrupted;
+            });
+            foreach (var option in found)
             {
-                if (cancelled()) throw new OperationCanceledException();
-                bool sameEquipment = pass == 0;
-                var request = new PlanRequest {
-                    Weapon = source.Weapon, Candidates = source.Candidates, Jewels = source.Jewels,
-                    Locked = sameEquipment ? (PlanPiece[])initial.Pieces.Clone() : source.Locked,
-                    Pinned = source.Pinned,
-                    Goals = source.Goals.Where(g => g.IsSet || g.Name != skill)
-                        .Select(g => new PlanGoal { Name = g.Name, Level = g.Level, IsSet = g.IsSet, Required = true })
-                        .ToList()
-                };
-                request.Goals.Add(new PlanGoal { Name = skill, Level = target, Required = true });
-                report(target, sameEquipment);
-                long remaining = budgetMs - elapsed.ElapsedMilliseconds;
-                if (remaining <= 0) break;
-                long deadline = elapsed.ElapsedMilliseconds + (sameEquipment ? Math.Min(900L, remaining) :
-                    Math.Min(remaining, Math.Max(900L, remaining / Math.Max(1, target - bestLevel))));
-                List<PlanResult> found;
-                try
-                {
-                    found = PlannerSearch.Run(request, () => cancelled() || elapsed.ElapsedMilliseconds >= deadline);
-                }
-                catch (OperationCanceledException)
-                {
-                    if (cancelled()) throw;
-                    continue;
-                }
-                if (cancelled()) throw new OperationCanceledException();
-                foreach (var option in found)
-                {
-                    int level = Math.Min(cap, Level(option, skill));
-                    if (level < bestLevel || !source.Goals.All(g => PlanRules.Actual(option, g) >= g.Level)) continue;
-                    int pieces = ChangedPieces(initial, option).Length;
-                    int sockets = ChangedSockets(initial, option).Length;
-                    if (level == bestLevel && (pieces > bestPieces || (pieces == bestPieces && sockets >= bestSockets))) continue;
-                    best = option;
-                    bestLevel = level;
-                    bestPieces = pieces;
-                    bestSockets = sockets;
-                }
-                if (bestLevel >= target) break;
+                int level = Math.Min(cap, Level(option, skill));
+                if (level < bestLevel || !source.Goals.All(g => PlanRules.Actual(option, g) >= g.Level)) continue;
+                int pieces = ChangedPieces(initial, option).Length;
+                int sockets = ChangedSockets(initial, option).Length;
+                if (level == bestLevel && (pieces > bestPieces || (pieces == bestPieces && sockets >= bestSockets))) continue;
+                best = option;
+                bestLevel = level;
+                bestPieces = pieces;
+                bestSockets = sockets;
             }
+            verified = bestLevel == cap || (!sameEquipment && !interrupted);
         }
-        if (cancelled()) throw new OperationCanceledException();
         return best;
     }
 }

@@ -14,10 +14,10 @@ internal sealed class PlannerEditor : AppForm
     readonly Dictionary<int, PlanJewel> jewels;
     readonly PlannerWeaponPicker weapon = new PlannerWeaponPicker();
 
-    readonly ListBox parts = new ListBox { Name = "plannerParts", Dock = DockStyle.Top, IntegralHeight = false };
-    readonly TextBox filter = new TextBox { Name = "plannerPieceFilter", Dock = DockStyle.Fill };
+    readonly ListBox parts = new ListBox { Name = "plannerParts", Dock = DockStyle.Top, IntegralHeight = false, HorizontalScrollbar = true };
+    readonly TextBox filter = new DeskTextBox { Name = "plannerPieceFilter", Dock = DockStyle.Fill };
     readonly ComboBox equipment = Picker("plannerPiece");
-    readonly CheckBox useTranscendedArmor = new CheckBox { Name = "manualUseTranscendedArmor", Text = "使用极限强化防具",
+    readonly CheckBox useTranscendedArmor = new DeskSwitch { Name = "manualUseTranscendedArmor", Text = "使用极限强化防具",
         Checked = true, AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(6, 3, 3, 3) };
     readonly CheckBox transcend = new CheckBox { Name = "manualArmorTranscend", Text = "此件按极限强化满级计算",
         AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 4, 3, 0) };
@@ -25,7 +25,7 @@ internal sealed class PlannerEditor : AppForm
     readonly Label pieceDetails = Caption("");
     readonly GroupBox socketBox = new GroupBox { Text = "装饰品", Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
     readonly TableLayoutPanel sockets = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2 };
-    readonly TextBox jewelFilter = new TextBox { Name = "plannerJewelFilter", Dock = DockStyle.Fill, AccessibleName = "按珠子或技能名筛选" };
+    readonly TextBox jewelFilter = new DeskTextBox { Name = "plannerJewelFilter", Dock = DockStyle.Fill, AccessibleName = "按珠子或技能名筛选" };
     readonly TableLayoutPanel jewelFilterRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2 };
     readonly Label summary = Caption(""), copyStatus = Caption("");
     readonly DataGridView totals = new DataGridView { Name = "plannerSkillTotals", Dock = DockStyle.Fill, ReadOnly = true,
@@ -50,7 +50,7 @@ internal sealed class PlannerEditor : AppForm
 
         Name = "plannerEditor"; Text = "手动配装"; Font = DeskTheme.Body; ForeColor = DeskTheme.Ink;
         BackColor = DeskTheme.Canvas; AutoScaleMode = AutoScaleMode.Dpi; StartPosition = FormStartPosition.CenterParent;
-        ShowInTaskbar = false; MinimizeBox = false; MinimumSize = new Size(760, 490); ClientSize = new Size(1030, 670);
+        ShowInTaskbar = false; MinimizeBox = false; MinimumSize = new Size(620, 360); ClientSize = new Size(1030, 670);
         var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Padding = new Padding(12) };
         page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48)); page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -59,7 +59,7 @@ internal sealed class PlannerEditor : AppForm
         page.Controls.Add(weapon, 0, 0); page.SetColumnSpan(weapon, 2);
         var gearHeader = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = Padding.Empty, ColumnCount = 2 };
         gearHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); gearHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var leftTitle = Caption("装备与装饰品"); leftTitle.Font = DeskTheme.Heading;
+        var leftTitle = Caption("装备部位"); leftTitle.Font = DeskTheme.Heading;
         DeskTheme.StyleOption(useTranscendedArmor);
         gearHeader.Controls.Add(leftTitle, 0, 0); gearHeader.Controls.Add(useTranscendedArmor, 1, 0); page.Controls.Add(gearHeader, 0, 1);
         var rightTitle = Caption("技能与套装"); rightTitle.Font = DeskTheme.Heading; page.Controls.Add(rightTitle, 1, 1);
@@ -67,8 +67,31 @@ internal sealed class PlannerEditor : AppForm
         page.Controls.Add(scrolling, 0, 2);
         var left = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, Padding = new Padding(4) };
         left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); scrolling.Controls.Add(left);
-        parts.Font = Font;
-        parts.Height = (TextRenderer.MeasureText("头部", Font).Height + 4) * Parts.Length + SystemInformation.Border3DSize.Height * 2;
+        // The table can reflow again after the scroll panel measures it, especially when a
+        // vertical scrollbar appears. Publish its settled extent after the current layout pass.
+        bool scrollLayoutPending = false;
+        EventHandler updateScrollExtent = delegate {
+            if (scrollLayoutPending || !scrolling.IsHandleCreated || scrolling.IsDisposed) return;
+            scrollLayoutPending = true;
+            scrolling.BeginInvoke((MethodInvoker)delegate {
+                scrollLayoutPending = false;
+                if (!scrolling.IsDisposed) {
+                    scrolling.AutoScrollMinSize = new Size(0, left.Height + scrolling.Padding.Vertical);
+                    scrolling.PerformLayout();
+                }
+            });
+        };
+        left.SizeChanged += updateScrollExtent;
+        scrolling.ClientSizeChanged += updateScrollExtent;
+        scrolling.HandleCreated += updateScrollExtent;
+        parts.DrawMode = DrawMode.OwnerDrawFixed;
+        DeskNativeFont.Bind(parts);
+        parts.DrawItem += DrawPart;
+        parts.HandleCreated += delegate { SizePartList(); };
+        parts.SizeChanged += delegate { SizePartList(); };
+        parts.FontChanged += delegate { SizePartList(); };
+        parts.DpiChangedAfterParent += delegate { SizePartList(); };
+        scrolling.ClientSizeChanged += delegate { SizePartList(); };
         parts.AccessibleName = "选择编辑部位"; left.Controls.Add(parts);
         filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         filterRow.Controls.Add(Caption("筛选装备"), 0, 0); filter.AccessibleName = "按装备、技能或套装名筛选"; filterRow.Controls.Add(filter, 1, 0);
@@ -86,14 +109,16 @@ internal sealed class PlannerEditor : AppForm
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); page.Controls.Add(right, 1, 2); right.Controls.Add(summary, 0, 0);
         DeskTheme.StyleGrid(totals); totals.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
         totals.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-        AddColumn("技能 / 套装", 31); AddColumn("当前", 30); AddColumn("来源", 39);
+        AddColumn("名称", 31); AddColumn("当前", 30); AddColumn("来源", 39);
         SkillEffectTips.BindGrid(totals);
         right.Controls.Add(totals, 0, 1);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
         page.Controls.Add(actions, 0, 3); page.SetColumnSpan(actions, 2);
-        var copy = new Button { Name = "copyManualPlan", Text = "复制配装", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
+        var copy = new Button { Name = "copyManualPlan", Text = "复制配装", AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8, 2, 8, 2) };
         DeskTheme.StyleButton(copy, true);
-        var close = new Button { Name = "closeManualPlan", Text = "返回", AutoSize = true, DialogResult = DialogResult.Cancel, Padding = new Padding(4, 2, 4, 2) };
+        var close = new Button { Name = "closeManualPlan", Text = "返回", AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, DialogResult = DialogResult.Cancel, Padding = new Padding(4, 2, 4, 2) };
         DeskTheme.StyleButton(close); CancelButton = close;
         copyStatus.Anchor = AnchorStyles.Left;
         actions.Controls.Add(copy); actions.Controls.Add(close); actions.Controls.Add(copyStatus);
@@ -114,8 +139,8 @@ internal sealed class PlannerEditor : AppForm
         filter.TextChanged += delegate { if (!updating && part != 0) RefreshEquipment(); };
         jewelFilter.TextChanged += delegate { if (!updating) RefreshSocketChoices(); };
         SkillEffectTips.BindCombo(equipment, index => {
-            var piece = ((Choice<PlanPiece>)equipment.Items[index]).Value;
-            return piece == null ? "" : EffectSummary(piece.Skills.Concat(piece.Sets));
+            var choice = (Choice<PlanPiece>)equipment.Items[index];
+            return choice.Value == null ? "" : ChoiceTip(choice.Text, choice.Value.Skills.Concat(choice.Value.Sets));
         });
         equipment.SelectedIndexChanged += delegate {
             var choice = equipment.SelectedItem as Choice<PlanPiece>;
@@ -144,8 +169,52 @@ internal sealed class PlannerEditor : AppForm
 
     static ComboBox Picker(string name)
     {
-        return new DropdownPicker { Name = name, Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList,
-            IntegralHeight = false, DropDownHeight = 325, DropDownWidth = 520 };
+        var picker = new DropdownPicker { Name = name, Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList,
+            IntegralHeight = false };
+        WeaponThumbnails.ConfigureTextPicker(picker);
+        picker.DropDown += delegate {
+            var area = Screen.FromControl(picker).WorkingArea;
+            picker.DropDownWidth = Math.Min(area.Width, picker.DropDownWidth);
+            picker.DropDownHeight = Math.Min(area.Height / 2, DeskTheme.Pixels(picker, 325));
+        };
+        return picker;
+    }
+
+    void DrawPart(object sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || e.Index >= parts.Items.Count) return;
+        e.DrawBackground();
+        TextRenderer.DrawText(e.Graphics, parts.GetItemText(parts.Items[e.Index]), e.Font, e.Bounds,
+            e.ForeColor, TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        e.DrawFocusRectangle();
+    }
+
+    void SizePartList()
+    {
+        if (!parts.IsHandleCreated || parts.Disposing) return;
+        var flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+        int itemHeight, width;
+        using (var graphics = parts.CreateGraphics()) {
+            itemHeight = TextRenderer.MeasureText(graphics, "部位", parts.Font, Size.Empty, flags).Height +
+                DeskTheme.Pixels(parts, 2);
+            width = parts.Items.Cast<object>().Select(item => TextRenderer.MeasureText(graphics,
+                item.ToString(), parts.Font, Size.Empty, flags).Width).DefaultIfEmpty(0).Max();
+        }
+        if (parts.ItemHeight != itemHeight) parts.ItemHeight = itemHeight;
+        int border = SystemInformation.Border3DSize.Height * 2;
+        if (parts.HorizontalExtent != width) parts.HorizontalExtent = width;
+        var viewport = parts.Parent == null ? null : parts.Parent.Parent;
+        int visibleRows = viewport == null ? Parts.Length :
+            Math.Max(3, Math.Min(Parts.Length, viewport.ClientSize.Height / (2 * itemHeight)));
+        int listWidth = parts.Width - border - (visibleRows < Parts.Length ? SystemInformation.VerticalScrollBarWidth : 0);
+        int height = itemHeight * visibleRows + border +
+            (width > listWidth ? SystemInformation.HorizontalScrollBarHeight : 0);
+        if (parts.Height != height) parts.Height = height;
+        if (parts.SelectedIndex >= 0 && parts.IsHandleCreated) {
+            int rows = Math.Max(1, parts.ClientSize.Height / itemHeight);
+            if (parts.SelectedIndex < parts.TopIndex) parts.TopIndex = parts.SelectedIndex;
+            else if (parts.SelectedIndex >= parts.TopIndex + rows) parts.TopIndex = parts.SelectedIndex - rows + 1;
+        }
     }
 
     static Label Caption(string text)
@@ -176,9 +245,9 @@ internal sealed class PlannerEditor : AppForm
         return string.Join("　", new[] { Bonuses(piece.Skills, "Lv."), Bonuses(piece.Sets, "+") }.Where(s => s.Length > 0));
     }
 
-    static string EffectSummary(IEnumerable<KeyValuePair<string, int>> bonuses)
+    static string ChoiceTip(string title, IEnumerable<KeyValuePair<string, int>> bonuses)
     {
-        return string.Join(Environment.NewLine, bonuses.Select(p => SkillEffects.AtLevel(p.Key, p.Value))
+        return string.Join(Environment.NewLine, new[] { title }.Concat(bonuses.Select(p => SkillEffects.AtLevel(p.Key, p.Value)))
             .Where(text => !string.IsNullOrEmpty(text)));
     }
 
@@ -190,21 +259,7 @@ internal sealed class PlannerEditor : AppForm
     void ReplacePiece(int slot, PlanPiece next)
     {
         pieces[slot] = next;
-        var previous = mounted.Where(p => p.Key / 10 == slot).OrderByDescending(p => jewels[p.Value].Level).ThenBy(p => p.Key).ToArray();
-        if (previous.All(p => p.Key % 10 < next.Slots.Count && PlanRules.Fits(next.Slots[p.Key % 10], jewels[p.Value]))) return;
-        foreach (var copy in previous) mounted.Remove(copy.Key);
-        foreach (var copy in previous)
-        {
-            var jewel = jewels[copy.Value];
-            var holes = Enumerable.Range(0, next.Slots.Count).Where(i => !mounted.ContainsKey(slot * 10 + i) && PlanRules.Fits(next.Slots[i], jewel))
-                .OrderBy(i => next.Slots[i].Level).ThenByDescending(i => i == copy.Key % 10);
-            foreach (int hole in holes)
-            {
-                int key = slot * 10 + hole;
-                mounted[key] = jewel.Id;
-                break;
-            }
-        }
+        PlanRules.RefitJewels(next, mounted, jewels);
     }
 
     void RefreshAll() { RefreshPartList(); RefreshPiece(); RefreshTotals(); }
@@ -216,6 +271,7 @@ internal sealed class PlannerEditor : AppForm
         for (int i = 0; i < pieces.Length; i++)
             parts.Items.Add(Parts[i] + "　" + PlannerBuildText.EquipmentName(pieces[i]));
         parts.SelectedIndex = part; parts.EndUpdate();
+        SizePartList();
         updating = false;
     }
 
@@ -274,8 +330,8 @@ internal sealed class PlannerEditor : AppForm
             var label = Caption((socket.Weapon ? "武器" : "防具") + " " + socket.Level + "级");
             var picker = Picker("plannerSocket" + slot); picker.AccessibleName = Parts[part] + "第" + (slot + 1) + "孔";
             SkillEffectTips.BindCombo(picker, i => {
-                var jewel = ((Choice<PlanJewel>)picker.Items[i]).Value;
-                return jewel == null ? "" : EffectSummary(jewel.Skills);
+                var choice = (Choice<PlanJewel>)picker.Items[i];
+                return choice.Value == null ? "" : ChoiceTip(choice.Text, choice.Value.Skills);
             });
             sockets.Controls.Add(label, 0, slot); sockets.Controls.Add(picker, 1, slot);
             picker.SelectedIndexChanged += delegate {

@@ -1,8 +1,39 @@
+using System;
 using System.Drawing;
 using System.Windows.Forms;
 
 internal static class ListHeader
 {
+    // A zero width leaves the column its share of the remaining space. Short attributes get
+    // an explicit width so that score, status and slot labels do not grow with a wide window.
+    internal static void FitColumns(DataGridView grid, int[] narrow, int[] regular)
+    {
+        grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+        grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        Action fit = delegate {
+            int dpi = grid.DeviceDpi;
+            double room = Math.Min(1, Math.Max(0, (grid.ClientSize.Width * 96d / dpi - 560) / 440));
+            for (int i = 0; i < regular.Length; i++) {
+                var column = grid.Columns[i];
+                if (regular[i] == 0) continue;
+                int width = (int)Math.Round((narrow[i] + (regular[i] - narrow[i]) * room) * dpi / 96d);
+                if (column.Width != width) column.Width = width;
+            }
+        };
+        for (int i = 0; i < regular.Length; i++)
+            grid.Columns[i].AutoSizeMode = regular[i] == 0 ? DataGridViewAutoSizeColumnMode.Fill : DataGridViewAutoSizeColumnMode.None;
+        grid.ClientSizeChanged += delegate { fit(); };
+        grid.DpiChangedAfterParent += delegate { fit(); };
+        grid.HandleCreated += delegate { fit(); SizeVisibleRows(grid); };
+        fit();
+    }
+
+    internal static void SizeVisibleRows(DataGridView grid)
+    {
+        if (grid.IsHandleCreated && grid.RowCount > 0)
+            grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCellsExceptHeaders;
+    }
+
     internal static Control Create(string title, string context, string prompt, TextBox search, Label count)
     {
         var header = new TableLayoutPanel {
@@ -21,7 +52,7 @@ internal static class ListHeader
             Anchor = AnchorStyles.Left, Margin = Padding.Empty
         }, 0, 0);
         heading.Controls.Add(new Label {
-            Text = context, AccessibleName = context, UseMnemonic = false, AutoEllipsis = true,
+            Text = context, AccessibleName = context, UseMnemonic = false, AutoSize = true, AutoEllipsis = true,
             TextAlign = ContentAlignment.MiddleRight, ForeColor = DeskTheme.Muted,
             Dock = DockStyle.Fill, Margin = new Padding(12, 0, 0, 0)
         }, 1, 0);

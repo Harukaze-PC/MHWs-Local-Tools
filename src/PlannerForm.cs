@@ -10,25 +10,32 @@ internal sealed class PlannerForm : AppForm
 {
     const string StartHint = "选择目标技能和等级后，点击“搜索配装”。";
     readonly PlanRequest plan;
-    readonly PlannerWeaponPicker weaponPicker = new PlannerWeaponPicker();
-    readonly CheckBox transcendArmor = new CheckBox { Name = "autoTranscendArmor", Text = "使用极限强化防具", Checked = true,
+    readonly PlannerWeaponPicker weaponPicker = new PlannerWeaponPicker(true);
+    readonly CheckBox transcendArmor = new DeskSwitch { Name = "autoTranscendArmor", Text = "使用极限强化防具", Checked = true,
         Anchor = AnchorStyles.Right, Margin = new Padding(8, 0, 0, 0) };
     readonly List<PlanResult> results = new List<PlanResult>();
     readonly List<PlanGoal> inactiveWeaponGoals = new List<PlanGoal>();
     readonly ComboBox goalLevel = Choice();
     readonly PlannerSkillBrowser skillBrowser = new PlannerSkillBrowser();
-    readonly Label effectPreview = new Label { Name = "goalEffect", Dock = DockStyle.Fill, AutoEllipsis = true,
+    readonly Label effectPreview = new Label { Name = "goalEffect", Dock = DockStyle.Fill, AutoSize = true,
         TextAlign = ContentAlignment.MiddleLeft, ForeColor = DeskTheme.Forest, BackColor = DeskTheme.Tint,
         Font = DeskTheme.Caption, Margin = new Padding(0, 4, 0, 2), Padding = new Padding(6, 0, 6, 0) };
     readonly CheckBox required = new CheckBox { Text = "必需", AutoSize = true, Checked = true, Anchor = AnchorStyles.Left };
     readonly DataGridView goalsGrid = Grid(), resultsGrid = Grid();
     readonly PlannerDetailsView details = new PlannerDetailsView { Name = "plannerDetails", Dock = DockStyle.Fill };
-    readonly Label resultCount = Caption(), detailHeading = Heading("配装明细");
+    readonly Label goalCounts = Caption();
+    readonly Button toggleEditor = ActionButton("收起筛选");
+    readonly TableLayoutPanel editorPane = Table(1, 3);
+    readonly ProgressBar progress = new ProgressBar { Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 0,
+        AccessibleName = "配装搜索进度", Visible = false, Width = 75, Height = 8, Anchor = AnchorStyles.Left };
     readonly Label status = Caption();
     readonly Button add = ActionButton("添加 / 更新"), remove = ActionButton("移除目标");
     readonly Button search = ActionButton("搜索配装", true), stop = ActionButton("取消");
     readonly Button lockGear = ActionButton("锁定装备"), extras = ActionButton("可追加技能"), copy = ActionButton("复制配装");
     readonly Panel inputs = new Panel { Dock = DockStyle.Fill, BackColor = DeskTheme.Surface };
+    readonly TableLayoutPanel resultPanel = Table(1, 3);
+    readonly RadioButton editPage = WorkspacePage("plannerInputPage", "条件与目标");
+    readonly RadioButton resultPage = WorkspacePage("plannerResultPage", "搜索结果");
     readonly ToolTip hints = new ToolTip();
     PlanResult current;
     readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 80 };
@@ -40,11 +47,16 @@ internal sealed class PlannerForm : AppForm
     {
         internal volatile bool Cancelled, Done;
         internal List<PlanResult> Results;
+        internal List<PlanResult> Preview;
+        internal bool PreviewShown;
         internal Exception Error;
 
         internal void Run(object state)
         {
-            try { Results = PlannerSearch.Run((PlanRequest)state, () => Cancelled); }
+            try {
+                Results = PlannerSearch.RunWithProgress((PlanRequest)state, () => Cancelled,
+                    list => Interlocked.Exchange(ref Preview, list));
+            }
             catch (OperationCanceledException) { Cancelled = true; }
             catch (Exception e) { Error = e; }
             finally { Done = true; }
@@ -60,50 +72,126 @@ internal sealed class PlannerForm : AppForm
         BackColor = DeskTheme.Canvas;
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(1100, 680);
-        MinimumSize = new Size(880, 565);
+        ClientSize = new Size(1160, 720);
+        MinimumSize = new Size(500, 345);
 
         var shell = Table(1, 4);
-        shell.Padding = new Padding(14, 10, 14, 10);
+        shell.Padding = new Padding(16, 12, 16, 10);
         shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(shell);
 
-        var title = new Label { Text = "按技能配装", AutoSize = true, Font = DeskTheme.Title, ForeColor = DeskTheme.Forest, Margin = new Padding(0, 0, 14, 2) };
-        var head = Table(2, 1);
+        var title = new Label { Text = "按技能搜索配装", AutoSize = true, Font = DeskTheme.Title, ForeColor = DeskTheme.Forest, Margin = new Padding(0, 0, 14, 8) };
+        var head = Table(3, 2);
         head.AutoSize = true;
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         head.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var identity = Flow();
-        identity.Controls.Add(title);
+        head.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         int charmCount = plan.Candidates[6].Count - 1;
-        identity.Controls.Add(new Label { Text = "护石 " + charmCount + " 个  ·  装饰珠 " + plan.Jewels.Count(j => j.Count > 0) + " 种  ·  防具取自装备图鉴", Font = DeskTheme.Caption, ForeColor = DeskTheme.Muted, AutoSize = true, Anchor = AnchorStyles.Left });
-        head.Controls.Add(identity, 0, 0);
+        head.Controls.Add(title, 0, 0);
+        var inventory = Caption(); inventory.Name = "plannerInventory"; inventory.Anchor = AnchorStyles.Right;
+        inventory.Text = charms == null && decorations == null ? "图鉴试配 · 无角色库存" :
+            "护石 " + charmCount + " 个   ·   装饰珠 " + plan.Jewels.Count(j => j.Count > 0) + " 种";
+        head.Controls.Add(inventory, 1, 0);
+        var back = ActionButton("返回配装器");
+        back.Name = "backToPlanner"; back.Font = DeskTheme.Caption;
+        back.BackColor = DeskTheme.Canvas; back.FlatAppearance.BorderSize = 0;
+        back.Margin = new Padding(12, 0, 0, 3); back.Anchor = AnchorStyles.Right;
+        back.Click += delegate { Close(); };
+        head.Controls.Add(back, 2, 0);
         DeskTheme.StyleOption(transcendArmor);
-        head.Controls.Add(transcendArmor, 1, 0);
         shell.Controls.Add(head, 0, 0);
 
-        shell.Controls.Add(weaponPicker, 0, 1);
-
+        var mode = Table(3, 1); mode.AutoSize = true;
+        mode.Name = "plannerWorkspacePages"; mode.AccessibleName = "配装工作区";
+        mode.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); mode.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        mode.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); mode.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        editPage.Anchor = resultPage.Anchor = AnchorStyles.Left;
+        mode.Controls.Add(editPage, 0, 0); mode.Controls.Add(resultPage, 1, 0); editPage.Checked = true;
+        mode.Margin = new Padding(0, 0, 0, 4); shell.Controls.Add(mode, 0, 1);
         var body = Table(2, 1);
-        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 43));
-        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 57));
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 370));
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         shell.Controls.Add(body, 0, 2);
-        inputs.Margin = new Padding(0, 0, 8, 0);
         body.Controls.Add(inputs, 0, 0);
         MakeGoalPanel();
         MakeResultsPanel(body);
+        bool wasNarrow = false, wasInput = true, pageLayoutPending = false;
+        Action fitWorkspace = delegate {
+            if (body.ClientSize.Width <= 0) return;
+            int minimum = Math.Max(DeskTheme.Pixels(this, 337), TextRenderer.MeasureText("使用极限强化防具　目标技能　添加 / 更新", Font).Width + DeskTheme.Pixels(this, 64));
+            bool narrow = body.ClientSize.Width < minimum + DeskTheme.Pixels(this, 490);
+            bool modeChanged = narrow != wasNarrow;
+            if (narrow && !wasNarrow) {
+                wasNarrow = true;
+                if (resultPanel.ContainsFocus || (current != null && !inputs.ContainsFocus)) resultPage.Checked = true;
+                else editPage.Checked = true;
+            }
+            wasNarrow = narrow;
+            bool showInput = !narrow || editPage.Checked;
+            mode.Visible = narrow;
+            inputs.Visible = showInput;
+            resultPanel.Visible = !narrow || resultPage.Checked;
+            inputs.Margin = narrow ? Padding.Empty : new Padding(0, 0, DeskTheme.Pixels(this, 12), 0);
+            int width = narrow ? (showInput ? body.ClientSize.Width : 0) :
+                Math.Max(minimum, (int)(body.ClientSize.Width * .33));
+            if (body.ColumnStyles[0].Width != width) body.ColumnStyles[0].Width = width;
+            bool stackInventory = head.ClientSize.Width < title.PreferredWidth + back.PreferredSize.Width +
+                inventory.PreferredWidth + DeskTheme.Pixels(this, 44);
+            if (head.GetRow(inventory) != (stackInventory ? 1 : 0)) {
+                head.SuspendLayout(); head.SetColumnSpan(inventory, 1);
+                head.SetCellPosition(inventory, new TableLayoutPanelCellPosition(stackInventory ? 0 : 1, stackInventory ? 1 : 0));
+                head.SetColumnSpan(inventory, stackInventory ? 3 : 1);
+                inventory.Anchor = stackInventory ? AnchorStyles.Left : AnchorStyles.Right;
+                head.ResumeLayout(true);
+            }
+            if ((modeChanged || wasInput != showInput) && IsHandleCreated && !pageLayoutPending) {
+                pageLayoutPending = true;
+                BeginInvoke((Action)delegate {
+                    pageLayoutPending = false;
+                    if (Disposing || IsDisposed) return;
+                    // Layout caches for a hidden page can still describe its preceding monitor.
+                    mode.PerformLayout(); head.PerformLayout(); body.PerformLayout(); shell.PerformLayout();
+                });
+            }
+            wasInput = showInput;
+        };
+        body.SizeChanged += delegate { fitWorkspace(); };
+        DpiChanged += delegate { fitWorkspace(); };
+        editPage.CheckedChanged += delegate { if (editPage.Checked) fitWorkspace(); };
+        resultPage.CheckedChanged += delegate { if (resultPage.Checked) fitWorkspace(); };
+        Shown += delegate { fitWorkspace(); };
 
-        status.Dock = DockStyle.Fill;
-        status.AutoEllipsis = true;
-        status.AutoSize = false;
-        status.Height = Font.Height + 10;
-        status.Margin = new Padding(0, 8, 0, 0);
-        shell.Controls.Add(status, 0, 3);
+        status.Dock = DockStyle.Top;
+        status.Name = "plannerSearchStatus";
+        status.AutoSize = true;
+        status.Margin = Padding.Empty;
+        var statusRow = Table(3, 1); statusRow.AutoSize = true; statusRow.Padding = new Padding(0, 6, 0, 0);
+        statusRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        statusRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        statusRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var statusArea = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty, AccessibleName = "搜索状态" };
+        statusArea.Controls.Add(status);
+        var statusHeight = new RowStyle(SizeType.Absolute, status.Font.Height + 5); statusRow.RowStyles.Add(statusHeight);
+        Action fitStatus = delegate {
+            int width = statusArea.ClientSize.Width - SystemInformation.VerticalScrollBarWidth;
+            if (width < 1) return;
+            if (status.MaximumSize.Width != width) status.MaximumSize = new Size(width, 0);
+            int preferred = status.GetPreferredSize(new Size(width, 0)).Height;
+            int height = Math.Min(status.Font.Height * 3 + DeskTheme.Pixels(this, 5), preferred + 2);
+            if (stop.Visible) height = Math.Max(height, stop.PreferredSize.Height + stop.Margin.Vertical);
+            if (statusHeight.Height != height) statusHeight.Height = height;
+        };
+        statusArea.ClientSizeChanged += delegate { fitStatus(); };
+        status.TextChanged += delegate { fitStatus(); };
+        stop.VisibleChanged += delegate { fitStatus(); };
+        statusRow.Controls.Add(progress, 0, 0); statusRow.Controls.Add(statusArea, 1, 0); statusRow.Controls.Add(stop, 2, 0);
+        shell.Controls.Add(statusRow, 0, 3);
 
         hints.SetToolTip(required, "优先满足必需目标，再尽量补足其余目标。");
         hints.SetToolTip(extras, "目标全部达成后，可查看空孔能加的技能，也可选择技能并试算换装后能达到的等级。");
@@ -149,7 +237,19 @@ internal sealed class PlannerForm : AppForm
 
     static ComboBox Choice()
     {
-        return new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, IntegralHeight = false, DropDownHeight = 310, Margin = new Padding(2, 3, 4, 3) };
+        var choice = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, IntegralHeight = false, DropDownHeight = 310, Margin = new Padding(2, 3, 4, 3) };
+        DeskNativeFont.Bind(choice);
+        return choice;
+    }
+
+    static RadioButton WorkspacePage(string name, string text)
+    {
+        var option = new RadioButton { Name = name, Text = text, Appearance = Appearance.Button, AutoSize = true,
+            FlatStyle = FlatStyle.Flat, Font = DeskTheme.Caption, Padding = new Padding(8, 2, 8, 2), Margin = new Padding(0, 0, 3, 0),
+            ForeColor = DeskTheme.Forest, BackColor = DeskTheme.Surface };
+        option.FlatAppearance.BorderColor = DeskTheme.Border; option.FlatAppearance.CheckedBackColor = DeskTheme.Selected;
+        option.CheckedChanged += delegate { option.ForeColor = option.Checked ? DeskTheme.SelectionText : DeskTheme.Forest; };
+        return option;
     }
 
     static Button ActionButton(string text, bool primary = false)
@@ -171,7 +271,9 @@ internal sealed class PlannerForm : AppForm
 
     static TableLayoutPanel Table(int columns, int rows)
     {
-        return new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = columns, RowCount = rows, Margin = Padding.Empty, Padding = Padding.Empty };
+        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = columns, RowCount = rows, Margin = Padding.Empty, Padding = Padding.Empty };
+        if (columns == 1) table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        return table;
     }
 
     static FlowLayoutPanel Flow()
@@ -181,7 +283,7 @@ internal sealed class PlannerForm : AppForm
 
     static DataGridView Grid()
     {
-        var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize, Margin = new Padding(0, 4, 0, 4), Font = DeskTheme.Caption };
+        var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize, Margin = new Padding(0, 4, 0, 4) };
         DeskTheme.StyleGrid(grid);
         return grid;
     }
@@ -193,82 +295,118 @@ internal sealed class PlannerForm : AppForm
 
     void MakeGoalPanel()
     {
-        var table = Table(1, 6);
-        table.Padding = new Padding(10);
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 67));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, DeskTheme.Caption.Height * 2 + 10));
+        var shell = Table(1, 2); shell.Padding = new Padding(11, 9, 11, 10);
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        inputs.Controls.Add(shell);
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
+        shell.Controls.Add(scroll, 0, 0);
+        var table = Table(1, 6); table.Dock = DockStyle.Top; table.AutoSize = true;
+        table.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 33));
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        inputs.Controls.Add(table);
-        table.Controls.Add(skillBrowser, 0, 0);
-        table.Controls.Add(effectPreview, 0, 1);
+        table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var goalsRow = new RowStyle(SizeType.Absolute, 85);
+        table.RowStyles.Add(goalsRow);
+        scroll.Controls.Add(table);
+        var conditions = Table(2, 1); conditions.AutoSize = true;
+        conditions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        conditions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var heading = Heading("搜索条件"); heading.Anchor = AnchorStyles.Left; heading.Margin = Padding.Empty;
+        conditions.Controls.Add(heading, 0, 0); conditions.Controls.Add(transcendArmor, 1, 0);
+        table.Controls.Add(conditions, 0, 0); table.Controls.Add(weaponPicker, 0, 1);
+
+        var editHead = Table(2, 1); editHead.AutoSize = true;
+        editHead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); editHead.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var editTitle = Heading("目标技能"); editTitle.Anchor = AnchorStyles.Left; editTitle.Margin = Padding.Empty;
+        toggleEditor.Font = DeskTheme.Caption; toggleEditor.Padding = new Padding(4, 0, 4, 0);
+        editHead.Controls.Add(editTitle, 0, 0); editHead.Controls.Add(toggleEditor, 1, 0);
+        table.Controls.Add(editHead, 0, 2);
+        // Keep the usable list height independent of a wrapping skill description or action row.
+        editorPane.AutoSize = true; editorPane.Dock = DockStyle.Top;
+        var browseRow = new RowStyle(SizeType.Absolute, 130); editorPane.RowStyles.Add(browseRow);
+        editorPane.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        editorPane.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        editorPane.Controls.Add(skillBrowser, 0, 0); editorPane.Controls.Add(effectPreview, 0, 1);
         var edit = Flow();
         goalLevel.Name = "goalLevel"; goalLevel.AccessibleName = "目标等级或套装件数";
-        goalLevel.Dock = DockStyle.None; goalLevel.Anchor = AnchorStyles.Left; goalLevel.Width = 76;
-        edit.Controls.Add(goalLevel);
-        edit.Controls.Add(required);
-        edit.Controls.Add(add);
-        table.Controls.Add(edit, 0, 2);
+        goalLevel.Dock = DockStyle.None; goalLevel.Anchor = AnchorStyles.Left; goalLevel.Width = 74;
+        edit.Controls.Add(goalLevel); edit.Controls.Add(required); edit.Controls.Add(add);
+        editorPane.Controls.Add(edit, 0, 2);
+        table.Controls.Add(editorPane, 0, 3);
+        toggleEditor.Name = "toggleGoalEditor";
+        Action fitInputs = delegate {
+            int fixedRows = conditions.Height + weaponPicker.Height + weaponPicker.Margin.Vertical +
+                editHead.Height + remove.PreferredSize.Height + 12;
+            int goalList = goalsGrid.ColumnHeadersHeight + goalsGrid.RowTemplate.Height * 2 + 8;
+            int width = Math.Max(1, scroll.ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
+            int effectHeight = effectPreview.GetPreferredSize(new Size(width, 0)).Height + effectPreview.Margin.Vertical;
+            int editorControls = edit.GetPreferredSize(new Size(width, 0)).Height + effectHeight;
+            int listHeight = Math.Max(skillBrowser.MinimumBrowseHeight,
+                (int)((scroll.ClientSize.Height - fixedRows) * .63) - editorControls);
+            if (browseRow.Height != listHeight) browseRow.Height = listHeight;
+            int editHeight = editorPane.Visible ? listHeight + editorControls : 0;
+            int goalHeight = Math.Max(goalList, scroll.ClientSize.Height - fixedRows - editHeight);
+            if (goalsRow.Height != goalHeight) goalsRow.Height = goalHeight;
+        };
+        scroll.ClientSizeChanged += delegate { fitInputs(); };
+        weaponPicker.SizeChanged += delegate { fitInputs(); };
+        effectPreview.TextChanged += delegate { fitInputs(); };
+        skillBrowser.FontChanged += delegate { fitInputs(); };
+        DpiChanged += delegate { fitInputs(); };
+        Shown += delegate { fitInputs(); };
+        toggleEditor.Click += delegate {
+            bool expand = !editorPane.Visible;
+            editorPane.Visible = expand;
+            toggleEditor.Text = expand ? "收起筛选" : "编辑目标";
+            fitInputs();
+            if (expand) skillBrowser.Select();
+        };
+
+        var chosen = Table(3, 1); chosen.AutoSize = true; chosen.Margin = new Padding(0, 3, 0, 0);
+        chosen.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        chosen.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); chosen.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var title = Heading("已选目标"); title.Anchor = AnchorStyles.Left; title.Margin = Padding.Empty;
-        table.Controls.Add(title, 0, 3);
-        Column(goalsGrid, "目标", 55);
-        Column(goalsGrid, "等级", 22);
-        Column(goalsGrid, "要求", 23);
-        table.Controls.Add(goalsGrid, 0, 4);
-        var footer = Table(4, 1); footer.AutoSize = true;
-        footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.Controls.Add(search, 0, 0); footer.Controls.Add(stop, 1, 0); footer.Controls.Add(remove, 3, 0);
-        table.Controls.Add(footer, 0, 5);
+        goalCounts.Anchor = AnchorStyles.Right;
+        remove.Font = DeskTheme.Caption; remove.Padding = new Padding(3, 0, 3, 0);
+        chosen.Controls.Add(title, 0, 0); chosen.Controls.Add(goalCounts, 1, 0); chosen.Controls.Add(remove, 2, 0);
+        table.Controls.Add(chosen, 0, 4);
+        Column(goalsGrid, "目标", 53); Column(goalsGrid, "等级", 23); Column(goalsGrid, "要求", 24);
+        goalsGrid.RowTemplate.Height = goalsGrid.Font.Height + 14;
+        table.Controls.Add(goalsGrid, 0, 5);
+        var footer = Table(2, 1); footer.AutoSize = true;
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        search.Dock = DockStyle.Fill; search.Margin = new Padding(0, 4, 0, 0); stop.Margin = new Padding(5, 4, 0, 0);
+        lockGear.Margin = new Padding(0, 4, 5, 0);
+        footer.Controls.Add(lockGear, 0, 0); footer.Controls.Add(search, 1, 0);
+        shell.Controls.Add(footer, 0, 1);
     }
 
     void MakeResultsPanel(TableLayoutPanel body)
     {
-        var table = Table(1, 5);
-        table.BackColor = DeskTheme.Surface;
-        table.Padding = new Padding(12, 10, 12, 10);
+        var table = resultPanel;
+        table.BackColor = DeskTheme.Surface; table.Padding = new Padding(12, 9, 12, 10);
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 34));
-        table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 66));
+        table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         body.Controls.Add(table, 1, 0);
-        var heading = Table(2, 1);
-        heading.AutoSize = true;
-        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        heading.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        heading.Controls.Add(Heading("候选配装"), 0, 0);
-        resultCount.Anchor = AnchorStyles.Right;
-        resultCount.AccessibleName = "候选配装数量";
-        heading.Controls.Add(resultCount, 1, 0);
+        var heading = Table(2, 1); heading.AutoSize = true;
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var title = Heading("搜索结果"); title.Anchor = AnchorStyles.Left; title.Margin = Padding.Empty;
+        heading.Controls.Add(title, 0, 0); heading.Controls.Add(copy, 1, 0);
         table.Controls.Add(heading, 0, 0);
-        Column(resultsGrid, "方案", 20);
-        Column(resultsGrid, "必需达成", 23);
-        Column(resultsGrid, "偏好达成", 23);
-        Column(resultsGrid, "空孔", 16);
-        Column(resultsGrid, "防御", 18);
-        resultsGrid.DefaultCellStyle.SelectionBackColor = DeskTheme.Selected;
-        resultsGrid.DefaultCellStyle.SelectionForeColor = DeskTheme.SelectionText;
-        table.Controls.Add(resultsGrid, 0, 1);
-        table.Controls.Add(detailHeading, 0, 2);
-        details.Margin = new Padding(0, 0, 0, 5);
-        table.Controls.Add(details, 0, 3);
-        var actions = Flow();
-        actions.Controls.Add(lockGear);
-        actions.Controls.Add(extras);
-        actions.Controls.Add(copy);
-        table.Controls.Add(actions, 0, 4);
+        Column(resultsGrid, "方案", 18); Column(resultsGrid, "必需达成", 25); Column(resultsGrid, "偏好达成", 25);
+        Column(resultsGrid, "空孔", 16); Column(resultsGrid, "防御", 16);
+        resultsGrid.Name = "plannerCandidates"; resultsGrid.AccessibleName = "候选方案";
+        DeskTheme.AnimateSelection(resultsGrid);
+        details.AttachCandidateGrid(resultsGrid);
+        details.Margin = new Padding(0, 5, 0, 4); table.Controls.Add(details, 0, 1);
+        extras.Anchor = AnchorStyles.Right; table.Controls.Add(extras, 0, 2);
     }
 
     void SetWeapon(PlanPiece piece)
     {
-        bool changed = plan.Weapon.Key != piece.Key || !plan.Weapon.Slots.Select(s => s.Level).SequenceEqual(piece.Slots.Select(s => s.Level));
         plan.Weapon = piece;
         string goalChanges = UpdateWeaponGoals(piece);
         skillBrowser.SetWeaponContext(weaponPicker.WeaponType, piece);
@@ -276,8 +414,10 @@ internal sealed class PlannerForm : AppForm
         plan.Candidates[0].Add(piece);
         if (current != null) {
             var pieces = (PlanPiece[])current.Pieces.Clone();
+            bool sameWeapon = pieces[0] != null && pieces[0].Key == piece.Key;
+            var mounted = current.Mounted.Where(k => sameWeapon || k.Key >= 10).ToDictionary(k => k.Key, k => k.Value);
             pieces[0] = piece;
-            var mounted = current.Mounted.Where(k => !changed || k.Key >= 10).ToDictionary(k => k.Key, k => k.Value);
+            if (sameWeapon) PlanRules.RefitJewels(piece, mounted, plan.Jewels.ToDictionary(j => j.Id));
             current = PlanRules.Create(pieces, mounted, plan.Jewels, plan.Goals);
         }
         InputsChanged(goalChanges.Length > 0 ? goalChanges : (current == null ? StartHint : "已按所选武器更新当前配装，可重新搜索。"), false);
@@ -365,6 +505,9 @@ internal sealed class PlannerForm : AppForm
         foreach (var goal in plan.Goals) {
             int i = goalsGrid.Rows.Add(goal.Name, goal.IsSet ? goal.Level + " 件" : "Lv " + goal.Level,
                 goal.Required ? "必需" : "偏好");
+            var priority = goalsGrid.Rows[i].Cells[2];
+            priority.Style.BackColor = goal.Required ? DeskTheme.Tint : DeskTheme.GoldTint;
+            priority.Style.ForeColor = goal.Required ? DeskTheme.Forest : DeskTheme.Gold;
             string effect = SkillEffects.Describe(goal.Name, goal.Level);
             foreach (DataGridViewCell cell in goalsGrid.Rows[i].Cells) cell.ToolTipText = effect;
         }
@@ -375,6 +518,7 @@ internal sealed class PlannerForm : AppForm
     void EditGoal(int index)
     {
         var goal = plan.Goals[index];
+        if (!editorPane.Visible && toggleEditor.Enabled) toggleEditor.PerformClick();
         skillBrowser.SelectForEdit(goal.Name);
     }
 
@@ -393,18 +537,27 @@ internal sealed class PlannerForm : AppForm
         ShowResults(current == null ? new List<PlanResult>() : new List<PlanResult> { current }, message);
     }
 
-    void ShowResults(List<PlanResult> list, string message)
+    void ShowResults(List<PlanResult> list, string message, bool verified = false)
     {
         syncing = true;
         try {
             resultsGrid.Rows.Clear();
             results.Clear();
             results.AddRange(list);
-            resultCount.Text = results.Count == 0 ? "最多 " + PlannerSearch.ResultLimit + " 套" : "共 " + results.Count + " 套";
+            bool requiredGoals = plan.Goals.Any(g => g.Required);
+            int? matches = null;
+            if (plan.Goals.Count > 0 && (list.Count > 0 || verified)) {
+                var countedGoals = plan.Goals.Where(g => !requiredGoals || g.Required).ToArray();
+                matches = list.Count(r => countedGoals.All(g => PlanRules.Actual(r, g) >= g.Level));
+            }
             for (int i = 0; i < results.Count; i++) {
                 var r = results[i];
                 resultsGrid.Rows.Add(i + 1, GoalCount(r, true), GoalCount(r, false), r.Pieces.Where(p => p != null).Sum(p => p.Slots.Count) - r.Mounted.Count, r.Defense);
             }
+            details.SetCandidates(matches, list.Count, requiredGoals);
+            if (list.Count == 0)
+                details.SetEmptyMessage(verified ? "当前条件没有可用的装备组合。" :
+                    plan.Goals.Count == 0 ? "添加目标技能后即可搜索配装。" : "搜索后可查看候选方案、装备和目标贡献。");
             if (list.Count > 0) resultsGrid.CurrentCell = resultsGrid.Rows[0].Cells[0];
             idleMessage = message;
         }
@@ -423,8 +576,7 @@ internal sealed class PlannerForm : AppForm
         if (closing || Disposing || IsDisposed) return;
         int i = resultsGrid.CurrentRow == null ? -1 : resultsGrid.CurrentRow.Index;
         current = i >= 0 && i < results.Count ? results[i] : null;
-        detailHeading.Text = current == null ? "配装明细" : "方案 " + (i + 1) + " · 配装明细";
-        details.ShowBuild(current, plan);
+        details.ShowBuild(current, plan, i + 1, results.Count);
         UpdateControls();
     }
 
@@ -452,6 +604,9 @@ internal sealed class PlannerForm : AppForm
     void UpdateControls()
     {
         bool busy = worker != null;
+        int mandatory = plan.Goals.Count(g => g.Required);
+        goalCounts.Text = "必需 " + mandatory + "   ·   偏好 " + (plan.Goals.Count - mandatory);
+        toggleEditor.Enabled = !busy;
         weaponPicker.Enabled = transcendArmor.Enabled = !busy;
         skillBrowser.Enabled = required.Enabled = goalsGrid.Enabled = !busy;
         goalLevel.Enabled = !busy && skillBrowser.SelectedSkill != null;
@@ -459,8 +614,11 @@ internal sealed class PlannerForm : AppForm
         remove.Enabled = !busy && goalsGrid.CurrentRow != null;
         search.Enabled = !busy && plan.Goals.Count > 0;
         stop.Enabled = busy && !worker.Cancelled;
-        resultsGrid.Enabled = lockGear.Enabled = !busy;
-        copy.Enabled = !busy && current != null;
+        stop.Visible = progress.Visible = busy;
+        progress.MarqueeAnimationSpeed = busy && DeskTheme.MotionEnabled() ? 35 : 0;
+        lockGear.Enabled = !busy;
+        resultsGrid.Enabled = !busy || worker.PreviewShown;
+        copy.Enabled = resultsGrid.Enabled && current != null;
         extras.Enabled = !busy && current != null && plan.Goals.All(g => PlanRules.Actual(current, g) >= g.Level);
         int locks = plan.Locked.Count(p => p != null);
         if (!busy) status.Text = (locks > 0 ? "已锁定 " + locks + " 件装备。 " : "") + idleMessage;
@@ -471,9 +629,12 @@ internal sealed class PlannerForm : AppForm
         if (worker != null || plan.Goals.Count == 0) return;
         // A modal window can close and reopen before a cancelled search returns.
         var snapshot = new PlanRequest { Weapon = plan.Weapon, Candidates = plan.Candidates.Select(p => new List<PlanPiece>(p)).ToArray(),
-            Locked = (PlanPiece[])plan.Locked.Clone(), Jewels = new List<PlanJewel>(plan.Jewels), Goals = new List<PlanGoal>(plan.Goals) };
+            Locked = (PlanPiece[])plan.Locked.Clone(), Pinned = new Dictionary<int, int>(plan.Pinned),
+            Jewels = new List<PlanJewel>(plan.Jewels), Goals = new List<PlanGoal>(plan.Goals) };
         worker = new SearchJob();
         UpdateControls();
+        if (resultPage.Visible) resultPage.Checked = true;
+        if (results.Count == 0) details.SetEmptyMessage("正在搜索符合当前条件的配装…");
         status.Text = "正在按武器、库存、锁定项和目标搜索…";
         ThreadPool.QueueUserWorkItem(worker.Run, snapshot);
         poll.Start();
@@ -482,22 +643,46 @@ internal sealed class PlannerForm : AppForm
     void FinishSearch()
     {
         var done = worker;
-        if (closing || done == null || !done.Done) return;
+        if (closing || done == null) return;
+        if (!done.Done) {
+            var preview = Interlocked.Exchange(ref done.Preview, null);
+            if (preview != null && preview.Count > 0 && !done.Cancelled) {
+                done.PreviewShown = true;
+                string progress = preview.Any(r => r.Complete)
+                    ? "已找到满足必需目标的配装，正在核对偏好还能提高多少。"
+                    : "目前只找到接近目标的方案，正在核对是否能配齐。";
+                ShowResults(preview, progress);
+                status.Text = progress;
+            }
+            return;
+        }
         poll.Stop();
         worker = null;
-        if (done.Cancelled || done.Error != null) {
-            idleMessage = done.Cancelled ? "已取消本轮搜索。" : "搜索未完成。" + done.Error.Message;
+        if (done.Error != null) {
+            idleMessage = "搜索未完成。" + done.Error.Message;
+            if (results.Count == 0) details.SetEmptyMessage("搜索未完成，可以重新搜索。");
             UpdateControls();
             return;
         }
-        var found = done.Results;
+        var found = done.Results ?? new List<PlanResult>();
         bool covered = found.Any(r => plan.Goals.All(g => PlanRules.Actual(r, g) >= g.Level));
-        string scope = plan.Locked.Any(p => p != null) ? "在当前锁定装备下，" : "本轮";
-        string message = covered ? "本轮找到全部目标均达成的配装，可继续查看可追加技能。" :
-            found.Any(r => r.Complete) ? scope + "已满足必需目标，选择方案查看偏好技能还差几级。" :
-            found.Count > 0 ? scope + "未找到满足全部必需目标的配装。可查看各方案的技能缺口，或调整搜索条件。" : scope + "未找到可展示的方案，可调整搜索条件。";
-        if (found.Count == 0 && current != null) InputsChanged(scope + "未找到新方案，已保留原配装。", true);
-        else ShowResults(found, message);
+        if (done.Cancelled) {
+            if (found.Count > 0)
+                ShowResults(found, covered ? "已停止搜索，已保留全部目标均达成的配装。" :
+                    found.Any(r => r.Complete) ? "已停止搜索。必需目标已配齐，偏好仍可能提高。"
+                    : "已停止搜索，已保留目前找到的接近方案。能否配齐尚未确定。");
+            else {
+                idleMessage = results.Count > 0 ? "已停止搜索，保留先前显示的方案。" : "已停止搜索，本轮还没有找到方案。";
+                if (results.Count == 0) details.SetEmptyMessage("搜索已取消，可以重新搜索。");
+                UpdateControls();
+            }
+            return;
+        }
+        string message = covered ? "已找到全部目标均达成的配装，可继续查看可追加技能。" :
+            found.Any(r => r.Complete) ? "已核对。必需目标可配齐，第一套的偏好总缺口最小。" :
+            found.Count > 0 ? "已核对。当前装备、库存和锁定条件无法配齐全部必需目标，可点选方案查看缺口。" :
+            "已核对。当前条件没有可用的装备组合，请检查锁定项和珠子库存。";
+        ShowResults(found, message, true);
     }
 
     void OpenLocks()
@@ -532,6 +717,7 @@ internal sealed class PlannerForm : AppForm
             worker.Cancelled = true;
             worker = null;
             idleMessage = "已取消上次搜索，保留现有目标和配装。";
+            if (results.Count == 0) details.SetEmptyMessage("上次搜索已取消，可以重新搜索。");
         }
     }
 

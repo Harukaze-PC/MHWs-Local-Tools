@@ -129,6 +129,29 @@ internal static class PlanRules
             jewel.Level >= 1 && jewel.Level <= slot.Level;
     }
 
+    internal static void RefitJewels(PlanPiece piece, Dictionary<int, int> mounted, Dictionary<int, PlanJewel> jewels)
+    {
+        int first = piece.Part * 10;
+        var previous = mounted.Where(p => p.Key / 10 == piece.Part)
+            .OrderByDescending(p => jewels[p.Value].Level).ThenBy(p => p.Key).ToArray();
+        if (previous.All(p => p.Key - first < piece.Slots.Count && Fits(piece.Slots[p.Key - first], jewels[p.Value]))) return;
+
+        // Place larger jewels first so a smaller jewel cannot take their only compatible socket.
+        foreach (var copy in previous) mounted.Remove(copy.Key);
+        foreach (var copy in previous)
+        {
+            var jewel = jewels[copy.Value];
+            var fitting = Enumerable.Range(0, piece.Slots.Count)
+                .Where(i => !mounted.ContainsKey(first + i) && Fits(piece.Slots[i], jewel))
+                .OrderByDescending(i => first + i == copy.Key).ThenBy(i => piece.Slots[i].Level);
+            foreach (int hole in fitting)
+            {
+                mounted[first + hole] = jewel.Id;
+                break;
+            }
+        }
+    }
+
     internal static int Actual(PlanResult result, PlanGoal goal)
     {
         int value;

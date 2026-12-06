@@ -2,17 +2,22 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-internal static class PlannerSearch
+internal static partial class PlannerSearch
 {
-    // Armour selection uses a beam. Jewel placement then explores alternatives within each build.
-    // These limits apply to work done, not to the player's inventory or requested skill levels.
+    // These bounds apply only to the initial search for useful candidates.
     const int BeamWidth = 72;
     const int JewelBudget = 180;
     internal const int ResultLimit = 30;
 
     internal static List<PlanResult> Run(PlanRequest request, Func<bool> cancelled)
     {
-        return new Search(request, cancelled).Run();
+        return RunWithProgress(request, cancelled, null);
+    }
+
+    internal static List<PlanResult> RunWithProgress(PlanRequest request, Func<bool> cancelled,
+        Action<List<PlanResult>> report)
+    {
+        return new Search(request, cancelled).Run(report);
     }
 
     sealed class Item
@@ -47,14 +52,31 @@ internal static class PlannerSearch
         internal Gear Gear;
         internal int[] Skills;
         internal Dictionary<int, int> Mounted;
-        internal int RequiredMissing, OptionalMissing, RequiredHit, OptionalHit, Space;
+        internal GoalQuality Quality;
+        internal int Space;
     }
 
-    sealed class Search
+    struct GoalQuality : IComparable<GoalQuality>
+    {
+        internal long RequiredMissing, OptionalMissing;
+        internal int RequiredHit, OptionalHit;
+
+        public int CompareTo(GoalQuality other)
+        {
+            int c = RequiredMissing.CompareTo(other.RequiredMissing);
+            if (c == 0) c = other.RequiredHit.CompareTo(RequiredHit);
+            if (c == 0) c = OptionalMissing.CompareTo(other.OptionalMissing);
+            if (c == 0) c = other.OptionalHit.CompareTo(OptionalHit);
+            return c;
+        }
+    }
+
+    sealed partial class Search
     {
         readonly PlanRequest request;
         readonly Func<bool> cancelled;
         readonly List<PlanGoal> goals;
+        readonly int[] goalCaps;
         readonly Dictionary<int, int> pinned;
         readonly Dictionary<int, PlanJewel> byId = new Dictionary<int, PlanJewel>();
         readonly List<Gem> gems = new List<Gem>();
@@ -62,6 +84,8 @@ internal static class PlannerSearch
         int slotLevels;
         int[][] supply;
         int[] stockLevels;
+        GoalQuality? best;
+        Action<List<PlanResult>> reportFirstComplete;
         bool stopped;
 
         internal Search(PlanRequest request, Func<bool> cancelled)
@@ -69,6 +93,10 @@ internal static class PlannerSearch
             this.request = request;
             this.cancelled = cancelled;
             goals = request.Goals;
+            goalCaps = goals.Select(g => {
+                int cap;
+                return !g.IsSet && PlannerCatalog.SkillCaps.TryGetValue(g.Name, out cap) ? Math.Min(cap, g.Level) : g.Level;
+            }).ToArray();
             pinned = request.Pinned ?? new Dictionary<int, int>();
         }
 
@@ -78,15 +106,16 @@ internal static class PlannerSearch
             return stopped;
         }
 
-        internal List<PlanResult> Run()
+        internal List<PlanResult> Run(Action<List<PlanResult>> report)
         {
             if (Stop() || !PrepareJewels()) return new List<PlanResult>();
             var beam = new List<Gear> { new Gear {
                 Pieces = new PlanPiece[7], Skills = new int[goals.Count], Slots = new int[slotLevels * 2]
             } };
-            for (int part = 0; part < 7; part++)
+            var choices = new List<Item>[7];
+            for (int part = 0; part < choices.Length; part++)
             {
-                var options = Choices(part);
+                var options = choices[part] = Choices(part);
                 if (Stop() || options.Count == 0) return new List<PlanResult>();
                 var unique = new Dictionary<string, Gear>();
                 foreach (Gear prev in beam)
@@ -112,19 +141,31 @@ internal static class PlannerSearch
             foreach (Gear gear in beam)
             {
                 if (Stop()) break;
-                var slots = new List<int>();
-                for (int part = 0; part < gear.Pieces.Length; part++)
-                {
-                    PlanPiece item = gear.Pieces[part];
-                    if (item == null || item.Slots == null) continue;
-                    for (int s = 0; s < item.Slots.Count; s++)
-                        if (item.Slots[s].Level > 0 && !pinned.ContainsKey(part * 10 + s)) slots.Add(part * 10 + s);
-                }
+                var slots = FreeSlots(gear);
                 var mounted = new Dictionary<int, int>(pinned);
                 var skipped = new bool[goals.Count];
                 Fit(gear, gear.Skills, slots, mounted, gems.Select(g => g.Stock).ToArray(), skipped, JewelBudget);
             }
+            if (Stop()) return Results();
+            if (report != null) {
+                report(Results());
+                if (!best.HasValue || best.Value.RequiredMissing > 0) reportFirstComplete = report;
+            }
+            if (!Stop() && CanImprove(goalCaps)) VerifyEquipment(choices);
             return Results();
+        }
+
+        List<int> FreeSlots(Gear gear)
+        {
+            var slots = new List<int>();
+            for (int part = 0; part < gear.Pieces.Length; part++)
+            {
+                PlanPiece item = gear.Pieces[part];
+                if (item == null || item.Slots == null) continue;
+                for (int s = 0; s < item.Slots.Count; s++)
+                    if (item.Slots[s].Level > 0 && !pinned.ContainsKey(part * 10 + s)) slots.Add(part * 10 + s);
+            }
+            return slots;
         }
 
         bool PrepareJewels()
@@ -149,7 +190,7 @@ internal static class PlannerSearch
                 if (n >= j.Count || j.Level < 1) continue;
                 var skills = new int[goals.Count];
                 for (int i = 0; i < goals.Count; i++)
-                    if (!goals[i].IsSet) skills[i] = Math.Min(goals[i].Level, Value(j.Skills, goals[i].Name));
+                    if (!goals[i].IsSet) skills[i] = Math.Min(goalCaps[i], Value(j.Skills, goals[i].Name));
                 if (!skills.Any(v => v > 0)) continue;
                 gems.Add(new Gem { Jewel = j, Skills = skills, Stock = j.Count - n });
                 slotLevels = Math.Max(slotLevels, j.Level);
@@ -200,7 +241,7 @@ internal static class PlannerSearch
                     int level = piece == null ? 0 : Value(goal.IsSet ? piece.Sets : piece.Skills, goal.Name);
                     if (!goal.IsSet)
                         foreach (var pin in pins) level += Value(byId[pin.Value].Skills, goal.Name);
-                    skills[i] = Math.Min(level, goal.Level);
+                    skills[i] = Math.Min(level, goalCaps[i]);
                 }
                 int[] counts = new int[slotLevels * 2];
                 if (slots != null)
@@ -225,7 +266,7 @@ internal static class PlannerSearch
         int[] AddSkills(int[] a, int[] b)
         {
             var sum = new int[a.Length];
-            for (int i = 0; i < a.Length; i++) sum[i] = Math.Min(goals[i].Level, a[i] + b[i]);
+            for (int i = 0; i < a.Length; i++) sum[i] = (int)Math.Min(goalCaps[i], (long)a[i] + b[i]);
             return sum;
         }
 
@@ -366,20 +407,32 @@ internal static class PlannerSearch
             }
         }
 
-        void Record(Gear gear, int[] levels, List<int> free, Dictionary<int, int> mounted)
+        GoalQuality Quality(int[] levels)
         {
-            var a = new Answer { Gear = gear, Skills = levels };
+            var rank = new GoalQuality();
             for (int i = 0; i < goals.Count; i++)
             {
-                int missing = goals[i].Level - levels[i];
-                if (goals[i].Required) { a.RequiredMissing += missing; if (missing == 0) a.RequiredHit++; }
-                else { a.OptionalMissing += missing; if (missing == 0) a.OptionalHit++; }
+                int missing = goals[i].Level - Math.Min(goalCaps[i], levels[i]);
+                if (goals[i].Required) { rank.RequiredMissing += missing; if (missing == 0) rank.RequiredHit++; }
+                else { rank.OptionalMissing += missing; if (missing == 0) rank.OptionalHit++; }
             }
+            return rank;
+        }
+
+        bool CanImprove(int[] optimisticLevels)
+        {
+            return !best.HasValue || Quality(optimisticLevels).CompareTo(best.Value) < 0;
+        }
+
+        void Record(Gear gear, int[] levels, List<int> free, Dictionary<int, int> mounted)
+        {
+            var a = new Answer { Gear = gear, Skills = levels, Quality = Quality(levels) };
+            if (!best.HasValue || a.Quality.CompareTo(best.Value) < 0) best = a.Quality;
             foreach (int k in free) a.Space += Slot(gear, k).Level;
             string key = Key(levels, null);
             List<Answer> group;
             if (!answers.TryGetValue(key, out group)) answers.Add(key, group = new List<Answer>());
-            int existing = group.FindIndex(v => v.Gear == gear);
+            int existing = group.FindIndex(v => v.Gear == gear || v.Gear.Pieces.SequenceEqual(gear.Pieces));
             if (existing >= 0)
             {
                 if (Compare(group[existing], a) <= 0) return;
@@ -390,14 +443,15 @@ internal static class PlannerSearch
             group.Add(a);
             group.Sort(Compare);
             if (group.Count > ResultLimit) group.RemoveAt(ResultLimit);
+            if (reportFirstComplete != null && a.Quality.RequiredMissing == 0) {
+                reportFirstComplete(Results());
+                reportFirstComplete = null;
+            }
         }
 
         static int Compare(Answer a, Answer b)
         {
-            int c = a.RequiredMissing.CompareTo(b.RequiredMissing);
-            if (c == 0) c = b.RequiredHit.CompareTo(a.RequiredHit);
-            if (c == 0) c = a.OptionalMissing.CompareTo(b.OptionalMissing);
-            if (c == 0) c = b.OptionalHit.CompareTo(a.OptionalHit);
+            int c = a.Quality.CompareTo(b.Quality);
             if (c == 0) c = b.Space.CompareTo(a.Space);
             if (c == 0) c = b.Gear.Defense.CompareTo(a.Gear.Defense);
             return c;
@@ -414,10 +468,10 @@ internal static class PlannerSearch
             var groups = answers.Values.Select(g => g[0]).ToList();
             groups.Sort(Compare);
             var selected = new List<Answer>();
-            bool hasComplete = groups.Any(g => g.RequiredMissing == 0);
+            bool hasComplete = groups.Any(g => g.Quality.RequiredMissing == 0);
             foreach (Answer a in groups)
             {
-                if (hasComplete && a.RequiredMissing > 0) break;
+                if (hasComplete && a.Quality.RequiredMissing > 0) break;
                 if (selected.Any(b => Dominates(b, a))) continue;
                 selected.Add(a);
                 if (selected.Count == ResultLimit) break;

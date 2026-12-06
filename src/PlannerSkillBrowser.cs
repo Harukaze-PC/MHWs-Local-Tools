@@ -9,7 +9,7 @@ internal sealed class PlannerSkillBrowser : TableLayoutPanel
     readonly RadioButton ordinary = Section("goalOrdinary", Ordinary), series = Section("goalSeries", Series),
         group = Section("goalGroup", Group);
     readonly ListBox categories = List("goalCategories", "用途分类"), skills = List("goalSkills", "可选技能");
-    readonly TextBox filter = new TextBox { Name = "goalFilter", AccessibleName = "搜索技能名称或效果", Dock = DockStyle.Fill };
+    readonly TextBox filter = new DeskTextBox { Name = "goalFilter", AccessibleName = "搜索技能名称或效果", Dock = DockStyle.Fill };
     readonly Label heading = Header("用途分类"), empty = new Label { Text = "没有匹配的技能", Dock = DockStyle.Fill,
         TextAlign = ContentAlignment.MiddleCenter, ForeColor = DeskTheme.Muted, BackColor = DeskTheme.Surface };
     readonly Panel listPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
@@ -21,6 +21,17 @@ internal sealed class PlannerSkillBrowser : TableLayoutPanel
     bool refreshing;
 
     internal string SelectedSkill { get { return skills.SelectedItem as string; } }
+    internal int MinimumBrowseHeight
+    {
+        get {
+            var measured = GetRowHeights();
+            int sections = ordinary.PreferredSize.Height + ordinary.Margin.Vertical;
+            int query = filter.GetPreferredSize(Size.Empty).Height + filter.Margin.Vertical;
+            if (measured.Length >= 2) { sections = Math.Max(sections, measured[0]); query = Math.Max(query, measured[1]); }
+            return sections + query + 3 * Math.Max(categories.ItemHeight, skills.ItemHeight) +
+                SystemInformation.HorizontalScrollBarHeight + DeskTheme.Pixels(this, 8);
+        }
+    }
     string CurrentSection { get { return series.Checked ? Series : group.Checked ? Group : Ordinary; } }
     internal event EventHandler SkillChanged, AddRequested;
 
@@ -182,8 +193,10 @@ internal sealed class PlannerSkillBrowser : TableLayoutPanel
 
     static ListBox List(string name, string title)
     {
-        return new ListBox { Name = name, AccessibleName = title, Dock = DockStyle.Fill, IntegralHeight = false,
+        var list = new ListBox { Name = name, AccessibleName = title, Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true,
             BorderStyle = BorderStyle.FixedSingle, BackColor = DeskTheme.Surface, ForeColor = DeskTheme.Ink, Margin = Padding.Empty };
+        DeskNativeFont.Bind(list);
+        return list;
     }
 
     static RadioButton Section(string name, string title)

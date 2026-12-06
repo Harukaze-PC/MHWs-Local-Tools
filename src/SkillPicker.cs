@@ -19,11 +19,12 @@ internal sealed class SkillPicker : AppForm
     readonly Label availableTitle = Heading(), selectedTitle = Heading(), reviewTitle = Heading();
     readonly Label availableCount = CountLabel(), selectedCount = CountLabel();
     readonly Label availableEmpty = EmptyLabel(), selectedEmpty = EmptyLabel();
-    readonly TextBox changes = new TextBox { Name = "skillChanges", AccessibleName = "本次变更明细", Multiline = true,
+    readonly TextBox changes = new DeskTextBox { Name = "skillChanges", AccessibleName = "本次变更明细", Multiline = true,
         ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None,
         Font = DeskTheme.Body, BackColor = DeskTheme.Surface, ForeColor = DeskTheme.Muted, Margin = Padding.Empty };
     readonly Button add = ActionButton("addSkills", "添加到已选 →"), remove = ActionButton("removeSkills", "← 移出已选");
     readonly Button apply = ActionButton("applySkills", "应用更改", true), revert = ActionButton("revertSkillChanges", "撤销本次修改");
+    readonly List<RowStyle> paneHeaders = new List<RowStyle>();
 
     internal SkillPicker(string scope, IEnumerable<string> options, IEnumerable<string> initial, IEnumerable<string> defaults)
     {
@@ -46,7 +47,8 @@ internal sealed class SkillPicker : AppForm
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, Math.Max(64, Font.Height * 4)));
+        var reviewRow = new RowStyle(SizeType.Absolute,64);
+        page.RowStyles.Add(reviewRow);
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(page);
 
@@ -69,8 +71,7 @@ internal sealed class SkillPicker : AppForm
         category.SelectedIndex = 0;
         category.Font = DeskTheme.Body;
         WeaponThumbnails.ConfigureTextPicker(category);
-        category.Width = Math.Max(112, category.Items.Cast<string>().Max(name => TextRenderer.MeasureText(name, category.Font).Width)
-            + SystemInformation.VerticalScrollBarWidth + 24);
+        WeaponThumbnails.FitCategoryWidth(category);
         category.Anchor = AnchorStyles.Right;
         panes.Controls.Add(SkillPane(false), 0, 0); panes.Controls.Add(SkillPane(true), 1, 0);
 
@@ -104,6 +105,14 @@ internal sealed class SkillPicker : AppForm
         var cancel = ActionButton("cancelSkills", "取消"); cancel.DialogResult = DialogResult.Cancel;
         actions.Controls.Add(cancel, 2, 0); CancelButton = cancel;
         apply.DialogResult = DialogResult.OK; actions.Controls.Add(apply, 3, 0);
+        Action fitPanels = () => {
+            int headerHeight = Math.Max(category.Height,availableTitle.PreferredHeight) + DeskTheme.Pixels(this,10);
+            foreach (var row in paneHeaders) row.Height = headerHeight;
+            int bodyHeight = TextRenderer.MeasureText("国Ag",Font,Size.Empty,TextFormatFlags.NoPadding).Height;
+            reviewRow.Height = Math.Max(DeskTheme.Pixels(this,62),bodyHeight*2+DeskTheme.Pixels(this,22));
+        };
+        Shown += (s,e) => BeginInvoke(fitPanels);
+        DpiChanged += (s,e) => BeginInvoke(fitPanels);
 
         category.SelectedIndexChanged += (s,e) => RefreshSide(false);
         availableSearch.TextChanged += (s,e) => RefreshSide(false);
@@ -119,7 +128,7 @@ internal sealed class SkillPicker : AppForm
 
     static TextBox SearchBox(string name, string description)
     {
-        return new TextBox { Name = name, AccessibleName = description, Anchor = AnchorStyles.Left | AnchorStyles.Right,
+        return new DeskTextBox { Name = name, AccessibleName = description, Anchor = AnchorStyles.Left | AnchorStyles.Right,
             BorderStyle = BorderStyle.FixedSingle, BackColor = DeskTheme.Surface, ForeColor = DeskTheme.Ink, Margin = Padding.Empty };
     }
     static Label Heading()
@@ -148,7 +157,8 @@ internal sealed class SkillPicker : AppForm
         var card = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = DeskTheme.Surface,
             Margin = chosen ? new Padding(5, 0, 0, 0) : new Padding(0, 0, 5, 0), ColumnCount = 1, RowCount = 4 };
         card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        card.RowStyles.Add(new RowStyle(SizeType.Absolute, Math.Max(category.ItemHeight, category.PreferredHeight) + 14));
+        var headerRow = new RowStyle(SizeType.Absolute,40);
+        paneHeaders.Add(headerRow); card.RowStyles.Add(headerRow);
         card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -195,9 +205,16 @@ internal sealed class SkillPicker : AppForm
         var list = new ListBox { Name = name, AccessibleName = description, Dock = DockStyle.Fill,
             BackColor = DeskTheme.Surface, ForeColor = DeskTheme.Ink, BorderStyle = BorderStyle.None,
             SelectionMode = SelectionMode.MultiExtended, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
+        DeskNativeFont.Bind(list);
         SkillEffectTips.BindList(list, i => (string)list.Items[i], i => 0);
-        list.FontChanged += (s,e) => list.ItemHeight = list.Font.Height + Math.Max(9, list.Font.Height / 2);
-        list.ItemHeight = list.Font.Height + Math.Max(9, list.Font.Height / 2);
+        Action fitRows = () => {
+            int line = TextRenderer.MeasureText("国Ag",list.Font,Size.Empty,TextFormatFlags.NoPadding).Height;
+            list.ItemHeight = line + DeskTheme.Pixels(list,7);
+        };
+        list.FontChanged += (s,e) => fitRows();
+        list.DpiChangedAfterParent += (s,e) => fitRows();
+        list.HandleCreated += (s,e) => fitRows();
+        fitRows();
         list.DrawItem += (s,e) => {
             if (e.Index < 0 || e.Index >= list.Items.Count) return;
             string skill = (string)list.Items[e.Index];
@@ -208,17 +225,19 @@ internal sealed class SkillPicker : AppForm
                 e.Graphics.FillRectangle(line, e.Bounds.Left, e.Bounds.Top, 3, e.Bounds.Height);
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding
                 | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
-            var bounds = e.Bounds; bounds.Inflate(-10, 0);
+            int gap = DeskTheme.Pixels(list,8);
+            var bounds = e.Bounds; bounds.Inflate(-gap, 0);
             string price = Ratings.PriceLabel(skill), group = SkillCatalog.Category(skill);
-            int priceWidth = TextRenderer.MeasureText(e.Graphics, price, DeskTheme.Caption).Width;
+            var caption = DeskTheme.FontFor(list,DeskTheme.Caption);
+            int priceWidth = TextRenderer.MeasureText(e.Graphics, price, caption).Width;
             var score = new Rectangle(bounds.Right - priceWidth, bounds.Top, priceWidth, bounds.Height);
             int groupWidth = Math.Min(bounds.Width * 38 / 100,
-                TextRenderer.MeasureText(e.Graphics, group, DeskTheme.Caption).Width);
-            var meta = new Rectangle(score.Left - 10 - groupWidth, bounds.Top, groupWidth, bounds.Height);
-            var nameBounds = new Rectangle(bounds.X, bounds.Y, Math.Max(0, meta.Left - 7 - bounds.Left), bounds.Height);
+                TextRenderer.MeasureText(e.Graphics, group, caption).Width);
+            var meta = new Rectangle(score.Left - gap - groupWidth, bounds.Top, groupWidth, bounds.Height);
+            var nameBounds = new Rectangle(bounds.X, bounds.Y, Math.Max(0, meta.Left - gap - bounds.Left), bounds.Height);
             TextRenderer.DrawText(e.Graphics, skill, e.Font, nameBounds, marked ? DeskTheme.SelectionText : DeskTheme.Ink, flags);
-            TextRenderer.DrawText(e.Graphics, group, DeskTheme.Caption, meta, marked ? DeskTheme.SelectionText : DeskTheme.Muted, flags | TextFormatFlags.Right);
-            TextRenderer.DrawText(e.Graphics, price, DeskTheme.Caption, score, marked ? DeskTheme.SelectionText : DeskTheme.Forest, flags | TextFormatFlags.Right);
+            TextRenderer.DrawText(e.Graphics, group, caption, meta, marked ? DeskTheme.SelectionText : DeskTheme.Muted, flags | TextFormatFlags.Right);
+            TextRenderer.DrawText(e.Graphics, price, caption, score, marked ? DeskTheme.SelectionText : DeskTheme.Forest, flags | TextFormatFlags.Right);
             if ((e.State & DrawItemState.Focus) != 0) ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds, DeskTheme.Forest, background);
         };
         return list;
